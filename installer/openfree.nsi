@@ -1,6 +1,6 @@
 ; Builds dist\OpenFree-setup.exe. See README.md.
 Unicode true
-!define VERSION "2.0.0"
+!define VERSION "2.1.0"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenFree"
 !include MUI2.nsh
 Name "OpenFree"
