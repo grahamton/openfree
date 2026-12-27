@@ -1,12 +1,5 @@
-<!-- For 16 to 24 pixels: pixel-snapped Silence Aperture perimeter grain and carved ring. -->
+<!-- For 16 to 32 pixels: clean Silence Aperture ring with no grain so it stays sharp on light and dark taskbars. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-  <rect width="16" height="16" rx="3.5" fill="#050506"/>
-  <g fill="#FFFFFF" opacity="0.88">
-    <rect x="2" y="2" width="2" height="2"/><rect x="6" y="2" width="2" height="2"/><rect x="10" y="2" width="2" height="2"/><rect x="12" y="2" width="2" height="2"/>
-    <rect x="2" y="6" width="2" height="2"/><rect x="12" y="6" width="2" height="2"/>
-    <rect x="2" y="10" width="2" height="2"/><rect x="12" y="10" width="2" height="2"/>
-    <rect x="2" y="12" width="2" height="2"/><rect x="6" y="12" width="2" height="2"/><rect x="10" y="12" width="2" height="2"/><rect x="12" y="12" width="2" height="2"/>
-  </g>
-  <circle cx="8" cy="8" r="3.6" fill="#050506" stroke="#FFFFFF" stroke-width="1.6"/>
-  <rect x="0.5" y="0.5" width="15" height="15" rx="3" fill="none" stroke="#808080" stroke-opacity="0.34" stroke-width="1"/>
+  <rect x="0.5" y="0.5" width="15" height="15" rx="3.5" fill="#0A0A0C" stroke="#8A8A94" stroke-width="1"/>
+  <circle cx="8" cy="8" r="4.1" fill="none" stroke="#FFFFFF" stroke-width="2.2"/>
 </svg>
