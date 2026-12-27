@@ -80,7 +80,7 @@ Open a dictation and pick a level. The original is always kept, and you can undo
 
 | Level | What it does | Takes |
 | --- | --- | --- |
-| Raw | Shows what was heard, with your corrections | No time |
+| Raw | Shows what was heard, with your corrections and numbers as digits | No time |
 | Light | Drops fillers and repeated words | No time |
 | Clean | Fixes grammar and false starts. "Tuesday, no wait, Wednesday" becomes "Wednesday" | About 5 seconds |
 | Polished | Rewrites for clarity | About 5 seconds |
@@ -94,6 +94,10 @@ In Settings, under Corrections, put one name on each line. OpenFree fixes its sp
 OpenFree
 kubectl: cube cuddle, cube control
 ```
+
+### Numbers
+
+Spoken times, versions and numbers from 10 up are written as digits: "eleven twenty two p.m." becomes "11:22 p.m.", and "two point one point oh" becomes "2.1.0". Small numbers stay words, as in "two apps", and so does anything unclear.
 
 ## Privacy
 

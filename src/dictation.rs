@@ -148,7 +148,7 @@ fn transcribe(
         let started = Instant::now();
         let event = match write(&mut model, &samples, &config) {
             Ok(Some(heard)) => {
-                let text = text::correct(&heard, &config.corrections);
+                let text = text::write(&heard, &config.corrections);
                 let written = started.elapsed();
                 *last.lock().unwrap() = Some(text.clone());
                 let outcome = paste::paste(&text);

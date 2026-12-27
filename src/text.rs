@@ -1,7 +1,9 @@
 //! Text changes that need no model: corrections and the Light level.
 
+use crate::numbers;
+
 /// Ranges of the words in `text`. Apostrophes stay inside a word.
-fn words(text: &str) -> Vec<(usize, usize)> {
+pub fn words(text: &str) -> Vec<(usize, usize)> {
     let mut words = Vec::new();
     let mut start = None;
     for (ix, c) in text.char_indices() {
@@ -24,6 +26,11 @@ fn letters(text: &str) -> String {
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// What gets pasted: the user's corrections, then numbers as digits.
+pub fn write(heard: &str, list: &str) -> String {
+    numbers::digits(&correct(heard, list))
 }
 
 /// Applies the user's list. Each line is a spelling, optionally followed by

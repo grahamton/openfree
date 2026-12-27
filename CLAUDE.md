@@ -11,7 +11,7 @@ Windows dictation app: hotkey, record, transcribe locally, paste at the cursor. 
 | `src/audio.rs` | Microphone, speech detection, splitting |
 | `src/engine.rs` | Runs `engine\llama-server.exe` as a child process, for both models |
 | `src/paste.rs` | Clipboard and Ctrl+V |
-| `src/text.rs`, `src/cleanup.rs` | Corrections and Light; the model-backed levels |
+| `src/text.rs`, `src/numbers.rs`, `src/cleanup.rs` | Corrections and Light; spoken numbers as digits; the model-backed levels |
 | `src/history.rs`, `src/config.rs` | `log.json` and `config.json` in `%APPDATA%\OpenFree` |
 | `src/session.rs` | State the interface shows and changes |
 | `src/look.rs`, `src/terrain.rs` | Theme (`assets/theme.json`), logo, capsule controls; the drawn ridges |

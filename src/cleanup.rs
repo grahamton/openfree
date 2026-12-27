@@ -63,7 +63,7 @@ pub fn source(entry: &Dictation, level: &str, config: &Config) -> String {
     if entry.edited && level != RAW {
         entry.text.clone()
     } else {
-        text::correct(&entry.heard, &config.corrections)
+        text::write(&entry.heard, &config.corrections)
     }
 }
 

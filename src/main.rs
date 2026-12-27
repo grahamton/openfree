@@ -9,6 +9,7 @@ mod engine;
 mod history;
 mod hotkeys;
 mod look;
+mod numbers;
 mod overlay;
 mod paste;
 mod session;
