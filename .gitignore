@@ -1,41 +1,21 @@
-# Logs
-logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
+# Build output
+/target/
+/dist/
 
-node_modules
-dist
-dist-ssr
-*.local
+# The llama.cpp engine, downloaded by scripts/get-engine.ps1
+/engine/
 
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
-.idea
-.DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-
-# Claude Code session data
-.claude/
-
-# Planning docs
-\# OpenFree*
-
-# Scratch and build log files
-build_gpu_log.txt
-stdout.txt
-stderr.txt
+# Left on disk by the old Tauri version
+/src-tauri/
+/node_modules/
+/build_gpu_log.txt
+/stdout.txt
+/stderr.txt
 nul
+
+# Tools and editors
+.claude/
 .agents/
-tests/e2e/test-results/
-
-
-
+.idea/
+.vscode/
+*.log

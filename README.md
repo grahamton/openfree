@@ -1,103 +1,65 @@
 # OpenFree
 
-A Windows dictation app. Press a hotkey to record, release (or press again) to transcribe and inject text into whatever window you're typing in. Runs entirely on your laptop — no server required.
+Dictation at your cursor, in any Windows app. Hold a hotkey, talk, let go, and clean text appears where you are typing. Everything runs on your laptop.
 
-## Hotkeys
+## Use
 
-| Hotkey                  | Mode                                         |
-| ----------------------- | -------------------------------------------- |
-| Hold `Ctrl+Shift+Space` | Hold-to-talk — release to transcribe         |
-| `Ctrl+Shift+Alt+Space`  | Toggle — press to start, press again to stop |
+| Shortcut | What it does |
+| --- | --- |
+| Hold `Ctrl+Shift+Space` | Dictate while held |
+| `Ctrl+Shift+Alt+Space` | Start dictating, press again to stop |
+| `Ctrl+Shift+Alt+V` | Paste the last dictation again |
+| `Ctrl+Shift+Alt+O` | Open OpenFree |
 
-Use toggle for longer recordings where holding the key is awkward.
+All four can be changed in Settings. OpenFree lives in the notification area; click its icon to open it.
 
-## How it works
+- **Misfires:** every dictation stays on the clipboard and in the log. When there is nowhere to paste, the pill says "Copied, press Ctrl+V".
+- **Log:** search, edit, copy, pin and delete. Text only, kept 7 days unless pinned.
+- **Cleanup:** Raw and Light are instant. Clean, Polished and your own prompts load a model for a few seconds, only when you click them, and unload it right after. What was heard is always kept.
+- **Corrections:** a list of names in Settings. `kubectl: cube cuddle` also fixes a specific mishearing.
 
-1. Press hotkey — mic starts recording, pill overlay appears
-2. Release / press again — audio is transcribed locally via Whisper
-3. Transcribed text is injected at your cursor via clipboard
+## Install
 
-## Stack
+Run `dist\OpenFree-setup.exe`. It needs no administrator rights. The models are separate, under `C:\ai\models` (`models_dir` in the config):
 
-- **Tauri 2.x** — windowing, system tray, global hotkeys
-- **Rust** — audio capture (`cpal`), local inference (`whisper-rs`), text injection (`enigo` + `arboard`)
-- **React** — transparent pill overlay (recording / sending / error states)
-- **whisper.cpp** — local transcription, language auto-detected
+| Model | Use | Size |
+| --- | --- | --- |
+| [`ggml-org/cohere-transcribe-2.0-nano-GGUF`](https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF), Q8_0 and its mmproj | Speech | about 1 GB in use |
+| `lmstudio-community/gemma-4-E4B-it-GGUF`, Q4_K_M | Cleanup | 5 GB |
 
-Remote server mode is still available as a fallback — configure in Settings.
+Settings lists any model file it can't find. Settings and the log are in `%APPDATA%\OpenFree`.
 
-## Dev setup
+## Build
 
-### Prerequisites (one-time)
-
-whisper-rs embeds whisper.cpp which needs a C++ build chain:
-
-```powershell
-winget install LLVM.LLVM
-winget install Kitware.CMake
-```
-
-VS Build Tools 2022+ also required (usually installed by the Rust installer).
-
-### Build
+Needs Rust, PowerShell 7 and, for the installer, [NSIS](https://nsis.sourceforge.io). The engine is a pinned build of [llama.cpp](https://github.com/ggml-org/llama.cpp), which the first command downloads and checks.
 
 ```powershell
-taskkill /F /IM openfree-client.exe 2>$null
-$env:PATH = "C:\Program Files\CMake\bin;C:\Program Files\LLVM\bin;$env:PATH"
-$env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
-npm install
-npm run tauri build
+pwsh scripts/get-engine.ps1        # once, after cloning
+cargo build --release
+makensis installer\openfree.nsi   # writes dist\OpenFree-setup.exe
 ```
 
-Then launch the binary directly:
+## Release
+
+1. Change the version in `Cargo.toml` and `installer\openfree.nsi`.
+2. Build, run every test below, then build the installer.
+3. Commit, and tag it `v` plus the version.
+
+## Test
 
 ```powershell
-Start-Process "C:\dev\openfree\src-tauri\target\release\openfree-client.exe"
+cargo test --release
+cargo test --release -- --ignored --nocapture        # the real microphone
+pwsh tests/workspace.ps1 -Models                     # clicks through the window
+pwsh tests/titlebar.ps1                               # tabs and dragging, with the real pointer
+pwsh -STA tests/drive.ps1 -Wav voice.wav -Silence silence.wav   # hotkeys, pasting, unloading
+pwsh -STA tests/apps.ps1 -Wav voice.wav              # Edge or Chrome, Windows Terminal, Notepad
 ```
 
-> **Do not use `npm run tauri dev` to run the app** — the dev server ties the app process to the terminal. The release binary is detached and survives terminal close.
+The scripts run the real exe on throwaway data. WAV files must be 16 kHz, mono, 16-bit. `apps.ps1` expects the words "OpenFree board"; change that with `-Expect`. Quit OpenFree before `drive.ps1` and `apps.ps1`.
 
-First build compiles whisper.cpp (~5 min). Subsequent builds are ~20s.
+## Design
 
-## Models
+[design/README.md](design/README.md) lists every element of the interface with pictures, sizes and colors, and has a column for changes.
 
-Drop GGML `.bin` files into `%LOCALAPPDATA%\openfree\models\` — they appear automatically in the Settings dropdown.
-
-Download from [huggingface.co/ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp).
-
-Currently installed:
-
-| Model                    | Size   | Latency | Notes                      |
-| ------------------------ | ------ | ------- | -------------------------- |
-| `ggml-base.en-q5_1.bin`  | 57 MB  | ~1s     | Default — fast, quiet fans |
-| `ggml-small.en-q5_1.bin` | 181 MB | ~3s     | Better on jargon/names     |
-
-Changing model requires an app restart.
-
-## Settings
-
-Open from the system tray icon. Configure:
-
-- **Backend** — Local (Whisper on this machine) or Remote (home server)
-- **Whisper Model** — dropdown of all `.bin` files in `%LOCALAPPDATA%\openfree\models\`
-- **Server URL** — remote server endpoint (remote mode only)
-- **Transcription Prompt** — primes Whisper with your vocabulary, names, and acronyms (acts as a custom dictionary)
-- **Start on login** — autostart via system tray
-
-Changes to backend/model require an app restart.
-
-## Project structure
-
-```
-src/                        React frontend (pill overlay only)
-  components/Pill.tsx       Pill UI — idle/recording/sending/error states
-  components/Settings.tsx   Settings window
-src-tauri/src/
-  lib.rs                    Main wiring: hotkeys, tray, window, Transcriber routing
-  audio.rs                  Mic capture → Vec<f32> at 16 kHz
-  transcribe.rs             Transcriber trait + RemoteApi backend
-  whisper.rs                LocalWhisper backend (whisper-rs), language auto-detected
-  api.rs                    HTTP POST to remote transcription server
-  inject.rs                 Clipboard write + Ctrl+V injection
-  config.rs                 AppConfig load/save
-```
+The icon is drawn in `assets/icon.svg`, and `assets/icon-small.svg` for 16 to 24 pixels. `assets/icon.ico` holds both, from 16 to 256 pixels.
