@@ -1,6 +1,6 @@
 # OpenFree
 
-Windows dictation app: hotkey, record, transcribe locally, paste at the cursor. Rust and GPUI (`gpui-kit`). No server, no web view. README.md covers use, build and tests.
+Windows dictation app: hotkey, record, transcribe locally, paste at the cursor. Rust and GPUI (`gpui-kit`). No server, no web view. README.md covers use, for the public. docs/DEVELOPMENT.md covers build, tests and release.
 
 ## Map
 
