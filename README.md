@@ -125,3 +125,7 @@ OpenFree is a small Rust app with a native interface made with [GPUI Kit](https:
 - [Development guide](docs/DEVELOPMENT.md): build, test and release
 - [Design spec](design/README.md): every element of the interface
 - [Roadmap](ROADMAP.md): what comes next
+
+## License
+
+[MIT](LICENSE). The bundled llama.cpp is also MIT. The models are downloaded separately and have their own licenses.
