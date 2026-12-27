@@ -5,9 +5,10 @@ use crate::audio::Level;
 use crate::config::{Appearance, log};
 use crate::session::apply_appearance;
 use crate::system;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, spinner::Spinner};
+use crate::terrain::{Shape, terrain};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _};
 use gpui_kit::*;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_EX_NOACTIVATE,
@@ -40,8 +41,10 @@ impl Notice {
 struct Pill {
     notice: Notice,
     level: Level,
-    /// Recent loudness, oldest first.
-    levels: [f32; 12],
+    /// The loudness on screen, which glides after the real one.
+    loudness: f32,
+    started: Instant,
+    last_frame: Instant,
 }
 
 struct Overlay {
@@ -58,7 +61,9 @@ pub fn install(level: Level, cx: &mut App) {
     let pill = cx.new(|_| Pill {
         notice: Notice::Working,
         level,
-        levels: [0.0; 12],
+        loudness: 0.0,
+        started: Instant::now(),
+        last_frame: Instant::now(),
     });
     cx.set_global(Overlay {
         pill,
@@ -78,18 +83,20 @@ pub fn show(notice: Notice, appearance: Appearance, cx: &mut App) {
     pill.update(cx, |pill, cx| {
         pill.notice = notice;
         if is_listening {
-            pill.levels = [0.0; 12];
+            pill.loudness = 0.0;
         }
         cx.notify();
     });
     if cx.global::<Overlay>().window.is_none() && !cx.global::<Overlay>().is_opening {
+        system::follow_animation_setting(cx);
         if appearance == Appearance::System {
             // Windows may have changed theme while no window was open.
             apply_appearance(appearance, cx);
         }
         open(pill.clone(), cx);
     }
-    if is_listening {
+    // Without animation there are no frames, so the loudness is read on a timer.
+    if is_listening && cx.reduce_motion() {
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor()
@@ -98,11 +105,7 @@ pub fn show(notice: Notice, appearance: Appearance, cx: &mut App) {
                 let is_current = cx.update(|cx| {
                     let is_current = cx.global::<Overlay>().count == count;
                     if is_current {
-                        pill.update(cx, |pill, cx| {
-                            pill.levels.rotate_left(1);
-                            pill.levels[11] = pill.level.get();
-                            cx.notify();
-                        });
+                        pill.update(cx, |_, cx| cx.notify());
                     }
                     is_current
                 });
@@ -197,24 +200,81 @@ fn keep_out_of_the_way(window: &Window) {
     system::hide_outline(window);
 }
 
-impl Render for Pill {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let icon = |name, color| Icon::new(name).small().text_color(color).into_any_element();
-        let (mark, text): (AnyElement, SharedString) = match &self.notice {
-            Notice::Listening => (self.render_meter(cx).into_any_element(), "Listening".into()),
-            Notice::Working => (Spinner::new().small().into_any_element(), "Writing".into()),
-            Notice::Pasted => (icon(IconName::Check, theme.success), "Pasted".into()),
-            Notice::Copied => (
-                icon(IconName::Copy, theme.foreground),
-                "Copied, press Ctrl+V".into(),
-            ),
-            Notice::NothingHeard => (
-                icon(IconName::Mic, theme.muted_foreground),
-                "Nothing heard".into(),
-            ),
-            Notice::Failed(problem) => (icon(IconName::CircleAlert, theme.danger), problem.clone()),
+impl Pill {
+    /// Moves the drawn loudness toward the measured one, at the same speed
+    /// whatever the frame rate.
+    fn follow_voice(&mut self, is_still: bool) -> f32 {
+        // Speech covers a wide range, so the ridges follow its square root.
+        let heard = (self.level.get().sqrt() * 3.0).clamp(0.0, 1.0);
+        let elapsed = self.last_frame.elapsed().as_secs_f32();
+        self.last_frame = Instant::now();
+        let share = if is_still {
+            1.0
+        } else {
+            1.0 - (-elapsed * 14.0).exp()
         };
+        self.loudness += (heard - self.loudness) * share;
+        self.loudness
+    }
+}
+
+impl Render for Pill {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_still = cx.reduce_motion();
+        let shape = match self.notice {
+            Notice::Listening => Shape::Voice(self.follow_voice(is_still)),
+            Notice::Working => Shape::Laminar,
+            Notice::Pasted => Shape::Horizon,
+            Notice::Copied => Shape::Rails,
+            Notice::NothingHeard => Shape::Quiet,
+            Notice::Failed(_) => Shape::Fault,
+        };
+        let time = if is_still {
+            0.0
+        } else {
+            self.started.elapsed().as_secs_f32()
+        };
+        if shape.moves() && !is_still {
+            window.request_animation_frame();
+        }
+        let theme = cx.theme();
+        let (icon, text): (Option<IconName>, SharedString) = match &self.notice {
+            Notice::Listening => (None, "".into()),
+            Notice::Working => (None, "Writing".into()),
+            Notice::Pasted => (Some(IconName::Check), "Pasted".into()),
+            Notice::Copied => (Some(IconName::Copy), "Copied, press Ctrl+V".into()),
+            Notice::NothingHeard => (Some(IconName::Mic), "Nothing heard".into()),
+            Notice::Failed(problem) => (Some(IconName::CircleAlert), problem.clone()),
+        };
+        let is_quiet = self.notice == Notice::NothingHeard;
+        // The text makes room for the line above or below it.
+        let shift = match shape {
+            Shape::Quiet => px(-5.0),
+            Shape::Fault => px(5.0),
+            _ => px(0.0),
+        };
+        let width = if shape == Shape::Fault {
+            px(372.0)
+        } else {
+            px(336.0)
+        };
+        let label = div()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .max_w(width - px(44.0))
+            .px_2()
+            .mt(shift)
+            .bg(theme.background)
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if is_quiet {
+                theme.muted_foreground
+            } else {
+                theme.primary
+            })
+            .children(icon.map(|icon| Icon::new(icon).xsmall()))
+            .child(div().min_w_0().truncate().child(text.clone()));
         div()
             .size_full()
             .flex()
@@ -222,39 +282,23 @@ impl Render for Pill {
             .justify_center()
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .h_9()
-                    .max_w_full()
-                    .px_4()
+                    .relative()
+                    .w(width)
+                    .h(px(44.0))
                     .rounded_full()
-                    .bg(theme.popover)
+                    .bg(theme.background)
                     .border_1()
-                    .border_color(theme.border)
-                    .text_color(theme.popover_foreground)
-                    .text_sm()
-                    .child(mark)
-                    .child(div().min_w_0().truncate().child(text)),
+                    .border_color(theme.input)
+                    .child(terrain(shape, 7, time))
+                    .children((!text.is_empty()).then(|| {
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(label)
+                    })),
             )
-    }
-}
-
-impl Pill {
-    fn render_meter(&self, cx: &App) -> impl IntoElement {
-        div()
-            .flex()
-            .items_center()
-            .gap_0p5()
-            .h_4()
-            .children(self.levels.iter().map(|level| {
-                // Speech covers a wide range, so the bars follow its square root.
-                let share = (level.sqrt() * 3.0).clamp(0.15, 1.0);
-                div()
-                    .w_0p5()
-                    .h(relative(share))
-                    .rounded_full()
-                    .bg(cx.theme().foreground)
-            }))
     }
 }

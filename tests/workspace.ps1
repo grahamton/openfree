@@ -17,6 +17,7 @@ public static class V {
   static void Mouse(IntPtr h, uint m, int held, int x, int y) { PostMessage(h, m, (IntPtr)held, (IntPtr)((y << 16) | (x & 0xFFFF))); Thread.Sleep(40); }
   public static void Click(IntPtr h, int x, int y) { Mouse(h, 0x200, 0, x, y); Mouse(h, 0x201, 1, x, y); Mouse(h, 0x202, 0, x, y); Mouse(h, 0x200, 0, x + 1, y); }
   public static void Key(IntPtr h, int vk) { PostMessage(h, 0x100, (IntPtr)vk, (IntPtr)1); Thread.Sleep(30); PostMessage(h, 0x101, (IntPtr)vk, unchecked((IntPtr)(int)0xC0000001)); Thread.Sleep(60); }
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
   public static void Text(IntPtr h, string s) { foreach (var c in s) { PostMessage(h, 0x102, (IntPtr)c, (IntPtr)1); Thread.Sleep(8); } }
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref Pt p);
   public static void Wheel(IntPtr h, int d) { Rect r; GetClientRect(h, out r); Pt p; p.X = r.R - 60; p.Y = r.B / 2; Mouse(h, 0x200, 0, p.X, p.Y); ClientToScreen(h, ref p); PostMessage(h, 0x20A, (IntPtr)(d << 16), (IntPtr)((p.Y << 16) | (p.X & 0xFFFF))); Thread.Sleep(60); }
@@ -79,6 +80,9 @@ try {
     $p = New-Object V+Pt; $p.X = $r.X + $r.Width / 2; $p.Y = $r.Y + $r.Height / 2; [void][V]::ScreenToClient($h, [ref]$p); [V]::Click($h, $p.X, $p.Y); Start-Sleep -Milliseconds 500
     Check 'delete removes the chosen one' ((Log).Count -eq 2 -and -not ((Log).text -match 'walnut'))
 
+    Click 'Search dictations'; foreach ($i in 1..6) { [V]::Key($h, 8) }; Start-Sleep -Milliseconds 300
+    Check 'clearing the search brings the rest back' ($null -ne (Find 'Old but pinned*'))
+
     Click 'Settings'; Start-Sleep -Milliseconds 300; Shot 'settings'
     foreach ($i in 1..6) { [V]::Wheel($h, -360) }; Start-Sleep -Milliseconds 400; Shot 'settings-app'
     Click 'Light'; Check 'light theme' ((Config).appearance -eq 'light'); Shot 'settings-light'; Click 'Dictations'; Shot 'dictations-light'; Click 'Settings'; foreach ($i in 1..6) { [V]::Wheel($h, -360) }; Start-Sleep -Milliseconds 400
@@ -89,6 +93,12 @@ try {
     Click 'Paste last dictation*'; [V]::Key($h, 0x78); Start-Sleep -Milliseconds 300; Check 'change a hotkey' ((Config).paste_last_hotkey -eq 'F9') (Config).paste_last_hotkey
     Click 'Paste last dictation*'; [V]::Key($h, 27); Start-Sleep -Milliseconds 300; Check 'Escape keeps the hotkey' ((Config).paste_last_hotkey -eq 'F9')
     Click 'Corrections'; [V]::Text($h, 'Zed'); Start-Sleep -Milliseconds 300; Check 'corrections save' ((Config).corrections -match 'Zed')
+    # The window refuses to go below its smallest size, so 1 by 1 asks for exactly that.
+    [void][V]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 1, 1, 0x16); Start-Sleep -Milliseconds 500; Shot 'settings-small'
+    Click 'Dictations'; Start-Sleep -Milliseconds 300; Shot 'dictations-small'
+    $edge = New-Object V+Rect; [void][V]::GetClientRect($h, [ref]$edge); $corner = New-Object V+Pt; [void][V]::ScreenToClient($h, [ref]$corner)
+    $cut = 'Raw', 'Polished', 'Email', 'Undo cleanup', 'Copy', 'Pin', 'Delete' | Where-Object { $e = Find $_; -not $e -or $e.BoundingRectangle.Right + $corner.X -gt $edge.R -or $e.BoundingRectangle.Bottom + $corner.Y -gt $edge.B }
+    Check 'the smallest window cuts nothing off' (-not $cut) "$cut"
     Click 'Close'; Start-Sleep -Milliseconds 500; $app.Refresh()
     Check 'closing the window keeps the app running' (-not $app.HasExited)
 } catch { $failed++; "STOPPED  $_"; Shot 'stopped' } finally {

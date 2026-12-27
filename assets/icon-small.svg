@@ -1,6 +1,5 @@
-<!-- For 16 to 24 pixels: shapes sit on whole pixels, with fewer bars. -->
+<!-- For 16 to 32 pixels: clean Silence Aperture ring with no grain so it stays sharp on light and dark taskbars. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-  <rect width="16" height="16" rx="3.5" fill="#F26430"/>
-  <path d="M5 3h6v1.5H9v7h2V13H5v-1.5h2v-7H5z" fill="#fff"/>
-  <g fill="#2A1710"><rect x="2" y="6" width="2" height="4" rx="1"/><rect x="12" y="6" width="2" height="4" rx="1"/></g>
+  <rect x="0.5" y="0.5" width="15" height="15" rx="3.5" fill="#0A0A0C" stroke="#8A8A94" stroke-width="1"/>
+  <circle cx="8" cy="8" r="4.1" fill="none" stroke="#FFFFFF" stroke-width="2.2"/>
 </svg>

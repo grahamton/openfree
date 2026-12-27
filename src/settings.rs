@@ -3,16 +3,14 @@
 use crate::config::Appearance;
 use crate::engine;
 use crate::hotkeys::{self, Hotkeys, Shortcut};
+use crate::look;
 use crate::session::Session;
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _,
-    button::Button,
-    form::{Field, Form},
+    ActiveTheme as _, Icon, IconName, Sizable as _,
+    button::{Button, ButtonVariants as _},
     h_flex,
     input::{InputEvent, Textarea, TextareaState},
-    radio::RadioGroup,
     scroll::ScrollableElement as _,
-    switch::Switch,
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -39,7 +37,7 @@ impl SettingsView {
         });
         let prompts = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .rows(4)
+                .rows(5)
                 .default_value(config.prompts)
         });
         let subscriptions = vec![
@@ -121,46 +119,175 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn render_shortcut(&self, shortcut: Shortcut, cx: &mut Context<Self>) -> Field {
+    fn change(&self, change: impl FnOnce(&mut crate::config::Config), cx: &mut Context<Self>) {
+        self.session
+            .update(cx, |session, cx| session.change_config(change, cx));
+    }
+
+    fn render_shortcut(&self, shortcut: Shortcut, cx: &mut Context<Self>) -> impl IntoElement {
         let config = self.session.read(cx).config();
         let is_recording = self
             .recording
             .as_ref()
             .is_some_and(|(recording, _)| *recording == shortcut);
         let is_unavailable = cx.global::<Hotkeys>().unavailable.contains(&shortcut);
-        Field::new()
-            .label(shortcut.label())
-            .when(is_unavailable, |field| {
-                field.error("Another app is using these keys. Choose different ones.")
+        let theme = cx.theme();
+        let keycap = Button::new(shortcut.label())
+            .xsmall()
+            .rounded(theme.radius)
+            .h_7()
+            .px_2p5()
+            .font_family(theme.mono_font_family.clone())
+            .map(|keycap| {
+                if is_recording {
+                    keycap.primary()
+                } else {
+                    keycap.outline().bg(theme.background)
+                }
             })
+            .label(if is_recording {
+                "Press new keys, or Esc".to_string()
+            } else {
+                shortcut.keys(&config).to_string()
+            })
+            .accessibility_label(format!("{}: {}", shortcut.label(), shortcut.keys(&config)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.record(shortcut, window, cx);
+            }));
+        v_flex()
+            .gap_1()
             .child(
-                h_flex().child(
-                    Button::new(shortcut.label())
-                        .outline()
-                        .small()
-                        .label(if is_recording {
-                            "Press new keys, or Esc".to_string()
-                        } else {
-                            shortcut.keys(&config).to_string()
-                        })
-                        .accessibility_label(format!(
-                            "{}: {}",
-                            shortcut.label(),
-                            shortcut.keys(&config)
-                        ))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.record(shortcut, window, cx);
-                        })),
+                h_flex()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .child(shortcut.label()),
+                    )
+                    .child(keycap),
+            )
+            .when(is_unavailable, |row| {
+                row.child(
+                    warning(cx).child("Another app is using these keys. Choose different ones."),
+                )
+            })
+    }
+
+    fn render_app(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let config = self.session.read(cx).config();
+        let muted = cx.theme().muted_foreground;
+        let this = cx.weak_entity();
+        let theme = look::picker(
+            "appearance",
+            &["System", "Light", "Dark"],
+            APPEARANCES.iter().position(|a| *a == config.appearance),
+            {
+                let this = this.clone();
+                move |ix, _, cx| {
+                    _ = this.update(cx, |this, cx| {
+                        this.change(|config| config.appearance = APPEARANCES[ix], cx);
+                    });
+                }
+            },
+            cx,
+        );
+        let days = look::picker(
+            "keep-days",
+            &["1 day", "7 days", "14 days", "30 days"],
+            KEEP_DAYS.iter().position(|d| *d == config.keep_days),
+            {
+                let this = this.clone();
+                move |ix, _, cx| {
+                    _ = this.update(cx, |this, cx| {
+                        this.change(|config| config.keep_days = KEEP_DAYS[ix], cx);
+                    });
+                }
+            },
+            cx,
+        );
+        let start = look::switch_row(
+            "start-on-login",
+            "Start when you sign in to Windows",
+            config.start_on_login,
+            move |on, _, cx| {
+                _ = this.update(cx, |this, cx| {
+                    this.change(|config| config.start_on_login = on, cx);
+                });
+            },
+            cx,
+        );
+        let field = |name: &'static str| {
+            v_flex()
+                .items_start()
+                .gap_1p5()
+                .child(div().text_color(muted).child(name))
+        };
+        card("App", cx)
+            .child(field("Theme").child(theme))
+            .child(
+                field("Keep dictations for").child(days).child(
+                    div()
+                        .text_color(muted)
+                        .child("Pinned dictations stay. Sound is never saved."),
                 ),
             )
+            .child(start)
     }
 }
 
-fn section(title: &'static str, form: Form) -> impl IntoElement {
+/// One group of settings. Two fit side by side in all but a narrow window.
+fn card(title: &'static str, cx: &App) -> Div {
+    let theme = cx.theme();
     v_flex()
-        .gap_3()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-        .child(form)
+        .flex_grow(1.0)
+        .flex_basis(rems(21.5))
+        .min_w(rems(21.5))
+        .p_5()
+        .gap_4()
+        .rounded(theme.radius_lg)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .text_xs()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+}
+
+/// A card that holds one box of text, one entry to a line.
+fn text_card(
+    title: &'static str,
+    text: &Entity<TextareaState>,
+    help: &'static str,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    card(title, cx)
+        .gap_2p5()
+        .child(
+            Textarea::new(text)
+                .rounded(px(12.0))
+                .bg(theme.background)
+                .border_color(theme.border)
+                .font_family(theme.mono_font_family.clone())
+                .text_xs()
+                .line_height(relative(1.625))
+                .aria_label(title),
+        )
+        .child(div().text_color(theme.muted_foreground).child(help))
+}
+
+/// Red is kept for deleting, so a warning shows by its icon.
+fn warning(cx: &App) -> Div {
+    h_flex()
+        .items_start()
+        .gap_1p5()
+        .text_color(cx.theme().foreground)
+        .child(Icon::new(IconName::CircleAlert).xsmall().flex_none().mt_1())
 }
 
 impl Render for SettingsView {
@@ -172,97 +299,40 @@ impl Render for SettingsView {
             .filter(|path| !path.is_file())
             .map(|path| path.display().to_string())
             .collect();
-        let shortcuts = Shortcut::ALL.map(|shortcut| self.render_shortcut(shortcut, cx));
-        let content = v_flex()
-            .max_w(rems(40.0))
-            .p_6()
-            .gap_8()
-            .when(!missing.is_empty(), |content| {
-                content.child(
-                    v_flex()
-                        .gap_1()
-                        .text_sm()
-                        .text_color(cx.theme().danger)
-                        .child("Some model files are missing:")
-                        .children(missing),
+        let shortcuts =
+            Shortcut::ALL.map(|shortcut| self.render_shortcut(shortcut, cx).into_any_element());
+        let cards = h_flex()
+            .items_stretch()
+            .flex_wrap()
+            .w_full()
+            .max_w(rems(48.75))
+            .gap_4()
+            .when(!missing.is_empty(), |cards| {
+                cards.child(
+                    card("Some model files are missing", cx)
+                        .w_full()
+                        .gap_2()
+                        .children(missing.into_iter().map(|path| warning(cx).child(path))),
                 )
             })
-            .child(section(
-                "Shortcuts",
-                Form::new().columns(2).children(shortcuts),
+            .child(card("Shortcuts", cx).gap_3().children(shortcuts))
+            .child(self.render_app(cx))
+            .child(text_card(
+                "Corrections",
+                &self.corrections,
+                "One name per line. Add what is heard instead after a colon: \
+                 kubectl: cube cuddle, cube control",
+                cx,
             ))
-            .child(section(
-                "Text",
-                Form::new()
-                    .child(
-                        Field::new()
-                            .label("Corrections")
-                            .description(
-                                "One name per line. Add what is heard instead after a colon: \
-                                 kubectl: cube cuddle, cube control",
-                            )
-                            .child(Textarea::new(&self.corrections).aria_label("Corrections")),
-                    )
-                    .child(
-                        Field::new()
-                            .label("Your cleanup prompts")
-                            .description(
-                                "One per line, a name and what to do. Each becomes a button \
-                                 beside Polished.",
-                            )
-                            .child(Textarea::new(&self.prompts).aria_label("Your cleanup prompts")),
-                    ),
-            ))
-            .child(section(
-                "App",
-                Form::new()
-                    .child(
-                        Field::new().label("Theme").child(
-                            RadioGroup::horizontal("appearance")
-                                .children(["System", "Light", "Dark"])
-                                .selected_index(
-                                    APPEARANCES.iter().position(|a| *a == config.appearance),
-                                )
-                                .on_change(cx.listener(|this, ix: &usize, _, cx| {
-                                    let appearance = APPEARANCES[*ix];
-                                    this.session.update(cx, |session, cx| {
-                                        session.change_config(|c| c.appearance = appearance, cx);
-                                    });
-                                })),
-                        ),
-                    )
-                    .child(
-                        Field::new()
-                            .label("Keep dictations for")
-                            .description("Pinned dictations stay. Sound is never saved.")
-                            .child(
-                                RadioGroup::horizontal("keep-days")
-                                    .children(["1 day", "7 days", "14 days", "30 days"])
-                                    .selected_index(
-                                        KEEP_DAYS.iter().position(|d| *d == config.keep_days),
-                                    )
-                                    .on_change(cx.listener(|this, ix: &usize, _, cx| {
-                                        let days = KEEP_DAYS[*ix];
-                                        this.session.update(cx, |session, cx| {
-                                            session.change_config(|c| c.keep_days = days, cx);
-                                        });
-                                    })),
-                            ),
-                    )
-                    .child(
-                        Field::new().child(
-                            Switch::new("start-on-login")
-                                .label("Start when you sign in to Windows")
-                                .checked(config.start_on_login)
-                                .on_change(cx.listener(|this, on: &bool, _, cx| {
-                                    let on = *on;
-                                    this.session.update(cx, |session, cx| {
-                                        session.change_config(|c| c.start_on_login = on, cx);
-                                    });
-                                })),
-                        ),
-                    ),
+            .child(text_card(
+                "Your cleanup prompts",
+                &self.prompts,
+                "One per line, a name and what to do. Each becomes a button beside Polished.",
+                cx,
             ));
-        div().size_full().overflow_y_scrollbar().child(content)
+        div()
+            .size_full()
+            .overflow_y_scrollbar()
+            .child(h_flex().w_full().justify_center().p_6().child(cards))
     }
 }
