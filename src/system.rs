@@ -13,7 +13,8 @@ use windows::Win32::System::JobObjects::{
 use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, INFINITE, SetEvent, WaitForSingleObject,
 };
-use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+use windows::core::{BOOL, w};
 
 /// Returns false when OpenFree is already running, after asking that copy to
 /// open its workspace.
@@ -90,6 +91,22 @@ pub fn hide_outline(window: HWND) {
             size_of_val(&none) as u32,
         )
     };
+}
+
+/// Holds the interface still when "Animation effects" is off in Windows.
+/// Called before a window opens, because the setting can change at any time.
+pub fn follow_animation_setting(cx: &mut gpui_kit::App) {
+    let mut animates = BOOL(1);
+    // Moving is the default, so a failed call changes nothing.
+    _ = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut animates).cast()),
+            Default::default(),
+        )
+    };
+    cx.set_reduce_motion(!animates.as_bool());
 }
 
 pub fn sync_start_on_login(enabled: bool) {

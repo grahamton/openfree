@@ -2,18 +2,19 @@
 
 use crate::cleanup::{self, CLEAN, LIGHT, POLISHED};
 use crate::history::{Dictation, RAW};
+use crate::look;
 use crate::session::{Session, SessionEvent};
 use crate::settings::SettingsView;
 use crate::system;
+use crate::terrain::{Shape, Strip};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Selectable as _, Sizable as _,
-    TitleBar, WindowExt as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Sizable as _, TitleBar,
+    WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     list::{List, ListDelegate, ListEvent, ListItem, ListState},
     notification::Notification,
-    tab::{Tab, TabBar},
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -33,6 +34,7 @@ pub fn open(session: &Entity<Session>, cx: &mut App) {
         cx.activate(true);
         return;
     }
+    system::follow_animation_setting(cx);
     let size = size(px(940.0), px(620.0));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
@@ -72,12 +74,14 @@ struct Workspace {
     editor: Entity<TextareaState>,
     selected: Option<Uuid>,
     settings: Entity<SettingsView>,
+    welcome_strip: Entity<Strip>,
+    cleaning_strip: Entity<Strip>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Workspace {
     fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search dictations"));
         let editor = cx.new(|cx| TextareaState::new(window, cx));
         let list = cx.new(|cx| ListState::new(Dictations::default(), window, cx).searchable(false));
         let settings = cx.new(|cx| SettingsView::new(session.clone(), window, cx));
@@ -96,7 +100,7 @@ impl Workspace {
             }),
             cx.subscribe_in(&list, window, |this, list, event, window, cx| {
                 if let ListEvent::Select(ix) | ListEvent::Confirm(ix) = event {
-                    let id = list.read(cx).delegate().rows.get(ix.row).map(|row| row.id);
+                    let id = list.read(cx).delegate().row(*ix).map(|row| row.id);
                     this.select(id, window, cx);
                 }
             }),
@@ -115,10 +119,8 @@ impl Workspace {
                         this.show_text(window, cx);
                     }
                 }
-                SessionEvent::CleanupFailed(problem) => window.push_notification(
-                    Notification::error(format!("Couldn’t clean up. {problem}.")),
-                    cx,
-                ),
+                SessionEvent::CleanupFailed(problem) => window
+                    .push_notification(problem_note(format!("Couldn’t clean up. {problem}.")), cx),
             }),
             cx.observe_window_appearance(window, |this, _, cx| {
                 let appearance = this.session.read(cx).config().appearance;
@@ -133,6 +135,8 @@ impl Workspace {
             editor,
             selected: None,
             settings,
+            welcome_strip: cx.new(|_| Strip::new(Shape::Voice(0.35), px(180.0))),
+            cleaning_strip: cx.new(|_| Strip::new(Shape::Laminar, px(190.0))),
             _subscriptions: subscriptions,
         };
         this.refresh(window, cx);
@@ -142,23 +146,24 @@ impl Workspace {
     /// Brings the rows in line with the log and the search.
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value().to_lowercase();
-        let rows: Vec<Row> = self
+        let entries: Vec<&Dictation> = self
             .session
             .read(cx)
             .entries()
             .iter()
             .filter(|entry| query.is_empty() || entry.text.to_lowercase().contains(&query))
-            .map(Row::new)
             .collect();
+        let newest = entries.first().map(|entry| entry.id);
+        let days = Day::group(&entries);
         // Keep the choice while it still exists, even when a search hides it.
         let selected = self
             .selected
             .filter(|id| self.session.read(cx).entry(*id).is_some())
-            .or(rows.first().map(|row| row.id));
+            .or(newest);
         let is_searching = !query.is_empty();
         self.list.update(cx, |list, cx| {
             let delegate = list.delegate_mut();
-            delegate.rows = rows;
+            delegate.days = days;
             delegate.is_searching = is_searching;
             cx.notify();
         });
@@ -182,13 +187,9 @@ impl Workspace {
     fn mark_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.selected;
         self.list.update(cx, |list, cx| {
-            let row = list
-                .delegate()
-                .rows
-                .iter()
-                .position(|row| Some(row.id) == selected);
+            let row = selected.and_then(|id| list.delegate().index_of(id));
             if list.delegate().selected != row {
-                list.set_selected_index(row.map(IndexPath::new), window, cx);
+                list.set_selected_index(row, window, cx);
             }
         });
     }
@@ -210,51 +211,77 @@ impl Workspace {
         if self.session.read(cx).entries().is_empty() {
             return self.render_welcome(cx).into_any_element();
         }
+        let theme = cx.theme();
         h_flex()
             .items_stretch()
             .size_full()
             .child(
                 v_flex()
-                    .w_72()
+                    .w(rems(16.75))
                     .flex_none()
-                    .border_r_1()
-                    .border_color(cx.theme().border)
                     .child(
-                        div().p_3().child(
+                        div().px_3().pt_3().child(
                             Input::new(&self.search)
-                                .small()
+                                .min_h_9()
+                                .px_3()
+                                .rounded_full()
+                                .bg(theme.popover)
+                                .border_color(theme.border)
+                                .text_xs()
                                 .cleanable(true)
                                 .aria_label("Search dictations")
-                                .prefix(Icon::new(IconName::Search).small()),
+                                .prefix(
+                                    Icon::new(IconName::Search)
+                                        .small()
+                                        .text_color(theme.muted_foreground),
+                                ),
                         ),
                     )
-                    .child(div().flex_1().min_h_0().px_1().child(List::new(&self.list))),
+                    .child(div().flex_1().min_h_0().px_2().child(List::new(&self.list))),
             )
+            .child(stippled_rule())
             .child(self.render_detail(cx))
             .into_any_element()
     }
 
     fn render_welcome(&self, cx: &App) -> impl IntoElement {
         let config = self.session.read(cx).config();
+        let theme = cx.theme();
         v_flex()
             .size_full()
             .items_center()
             .justify_center()
-            .gap_2()
+            .px_6()
+            .child(look::logo().size(rems(3.5)))
+            .child(div().mt_5().child(self.welcome_strip.clone()))
             .child(
-                Icon::new(IconName::Mic)
-                    .large()
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                div()
+                h_flex()
+                    .mt_6()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap_2()
                     .text_lg()
-                    .child(format!("Hold {} and talk", config.hold_hotkey)),
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Hold")
+                    .child(
+                        div()
+                            .px_2p5()
+                            .py_0p5()
+                            .rounded(theme.radius)
+                            .border_1()
+                            .border_color(theme.input)
+                            .bg(theme.popover)
+                            .font_family(theme.mono_font_family.clone())
+                            .text_sm()
+                            .child(config.hold_hotkey),
+                    )
+                    .child("and talk"),
             )
             .child(
                 div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
+                    .mt_2()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
                     .child("Text goes to your cursor in any app, and shows up here for editing."),
             )
     }
@@ -270,69 +297,92 @@ impl Workspace {
             "{}  ·  {words} {}  ·  {}",
             when(entry.at),
             if words == 1 { "word" } else { "words" },
-            if entry.edited {
-                "Edited"
-            } else {
-                entry.level.as_str()
-            },
+            level_of(entry),
         );
+        let theme = cx.theme();
+        let (border, strong) = (theme.border, theme.primary);
+        let (muted, held, held_border) = (theme.muted_foreground, theme.list_hover, theme.input);
         v_flex()
             .flex_1()
             .min_w_0()
-            .p_4()
-            .gap_3()
             .child(
-                h_flex()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(about),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .child(
-                                Button::new("pin")
-                                    .ghost()
-                                    .small()
-                                    .icon(if is_pinned {
-                                        IconName::StarFill
-                                    } else {
-                                        IconName::Star
-                                    })
-                                    .label(if is_pinned { "Pinned" } else { "Pin" })
-                                    .tooltip("Pinned dictations are never removed from the log")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.session.update(cx, |session, cx| {
-                                            session.set_pinned(id, !is_pinned, cx);
-                                        });
-                                    })),
-                            )
-                            .child(
-                                Button::new("delete")
-                                    .ghost()
-                                    .small()
-                                    .label("Delete")
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.confirm_delete(id, window, cx);
-                                    })),
-                            ),
-                    ),
-            )
-            .child(
-                div().flex_1().min_h_0().child(
-                    Textarea::new(&self.editor)
-                        .h(relative(1.0))
-                        .aria_label("Dictation text"),
+                sheet().pt_5().child(
+                    h_flex()
+                        .w_full()
+                        .max_w(SHEET_WIDTH)
+                        // Level with the text, which the editor sets in this far.
+                        .px_2p5()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(about),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_none()
+                                .gap_1p5()
+                                .child(
+                                    round_button("pin")
+                                        .outline()
+                                        .icon(if is_pinned {
+                                            IconName::StarFill
+                                        } else {
+                                            IconName::Star
+                                        })
+                                        .label(if is_pinned { "Pinned" } else { "Pin" })
+                                        .toggled(is_pinned)
+                                        .map(|pin| {
+                                            if is_pinned {
+                                                pin.bg(held)
+                                                    .border_color(held_border)
+                                                    .text_color(strong)
+                                            } else {
+                                                pin.border_color(border).text_color(muted)
+                                            }
+                                        })
+                                        .tooltip("Pinned dictations are never removed from the log")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.session.update(cx, |session, cx| {
+                                                session.set_pinned(id, !is_pinned, cx);
+                                            });
+                                        })),
+                                )
+                                .child(
+                                    round_button("delete")
+                                        .outline()
+                                        .label("Delete")
+                                        .border_color(border)
+                                        .text_color(muted)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.confirm_delete(id, window, cx);
+                                        })),
+                                ),
+                        ),
                 ),
             )
-            .child(self.render_actions(id, cx))
+            .child(
+                sheet().flex_1().min_h_0().pt_3().child(
+                    div().w_full().max_w(SHEET_WIDTH).child(
+                        Textarea::new(&self.editor)
+                            .appearance(false)
+                            .h(relative(1.0))
+                            .text_size(rems(1.0625))
+                            .line_height(relative(1.68))
+                            .aria_label("Dictation text"),
+                    ),
+                ),
+            )
+            .child(self.render_dock(id, cx))
             .into_any_element()
     }
 
-    fn render_actions(&self, id: Uuid, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The cleanup levels, undo and copy, in a capsule under the text.
+    fn render_dock(&self, id: Uuid, cx: &mut Context<Self>) -> impl IntoElement {
         let session = self.session.read(cx);
         let config = session.config();
         let cleaning = session.cleaning().cloned();
@@ -346,68 +396,121 @@ impl Workspace {
             .chain(cleanup::user_prompts(&config.prompts).map(|(name, _)| name))
             .map(String::from)
             .collect::<Vec<_>>();
-        h_flex()
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let dock = h_flex()
             .items_end()
-            .justify_between()
-            .gap_4()
-            .child(h_flex().flex_1().min_w_0().flex_wrap().gap_1().children(
-                levels.into_iter().map(|level| {
-                    let is_working = cleaning.as_ref() == Some(&(id, level.clone()));
-                    Button::new(SharedString::from(format!("level-{level}")))
-                        .outline()
-                        .small()
-                        .label(level.clone())
-                        .selected(current.as_deref() == Some(level.as_str()))
-                        .loading(is_working)
-                        .disabled(cleaning.is_some() && cleanup::needs_model(&level))
-                        .when_some(explain(&level), |button, text| button.tooltip(text))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.session.update(cx, |session, cx| {
-                                session.clean_up(id, level.clone(), cx);
-                            });
-                        }))
-                }),
-            ))
+            .min_w_0()
+            .p_1p5()
+            .gap_1p5()
+            .rounded(px(22.0))
+            .border_1()
+            .border_color(theme.input)
+            .bg(theme.popover)
+            .shadow_lg()
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(levels.into_iter().map(|level| {
+                        let is_working = cleaning.as_ref() == Some(&(id, level.clone()));
+                        let is_current = current.as_deref() == Some(level.as_str());
+                        let is_waiting =
+                            !is_working && cleaning.is_some() && cleanup::needs_model(&level);
+                        let is_inverted = is_working || (is_current && cleaning.is_none());
+                        round_button(SharedString::from(format!("level-{level}")))
+                            .label(if is_working {
+                                "Cleaning…".into()
+                            } else {
+                                SharedString::from(level.clone())
+                            })
+                            .accessibility_label(level.clone())
+                            .toggled(is_current)
+                            .map(|button| {
+                                if is_inverted {
+                                    button.primary()
+                                } else {
+                                    button.ghost().text_color(muted)
+                                }
+                            })
+                            .disabled(is_waiting)
+                            .when(is_waiting, |button| button.opacity(0.4))
+                            .when_some(explain(&level), |button, text| button.tooltip(text))
+                            .when(!is_working, |button| {
+                                button.on_click(cx.listener(move |this, _, _, cx| {
+                                    this.session.update(cx, |session, cx| {
+                                        session.clean_up(id, level.clone(), cx);
+                                    });
+                                }))
+                            })
+                    })),
+            )
             .child(
                 h_flex()
                     .flex_none()
-                    .gap_2()
+                    .gap_1p5()
+                    .child(div().w_px().h_4().bg(theme.border))
                     .child(
-                        Button::new("undo")
+                        round_button("undo")
                             .ghost()
-                            .small()
                             .icon(IconName::Undo2)
-                            .label("Undo cleanup")
+                            .label("Undo")
+                            .accessibility_label("Undo cleanup")
+                            .text_color(muted)
                             .disabled(!has_undo)
+                            .when(!has_undo, |button| button.opacity(0.4))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.session
                                     .update(cx, |session, cx| session.undo_cleanup(id, cx));
                             })),
                     )
                     .child(
-                        Button::new("copy")
-                            .small()
+                        round_button("copy")
+                            .primary()
                             .icon(IconName::Copy)
                             .label("Copy")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let note = if this.session.read(cx).copy(id) {
                                     Notification::success("Copied")
                                 } else {
-                                    Notification::error(
+                                    problem_note(
                                         "Couldn’t copy. Another app is using the clipboard.",
                                     )
                                 };
                                 window.push_notification(note, cx);
                             })),
                     ),
-            )
+            );
+        div()
+            .relative()
+            .flex_none()
+            .flex()
+            .justify_center()
+            .px_3()
+            .pt_2()
+            .pb_4()
+            .when(cleaning.is_some(), |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_full()
+                        .flex()
+                        .justify_center()
+                        .child(self.cleaning_strip.clone()),
+                )
+            })
+            .child(dock)
     }
 
     fn confirm_delete(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        window.open_alert_dialog(cx, move |alert, _, cx| {
             let session = session.clone();
             alert
+                .bg(cx.theme().popover)
                 .title("Delete this dictation?")
                 .description("It can’t be brought back.")
                 .confirm()
@@ -419,6 +522,52 @@ impl Workspace {
                 })
         });
     }
+}
+
+/// The writing column: 580 wide, and the 10 the editor keeps clear on each side.
+const SHEET_WIDTH: Rems = rems(37.5);
+
+/// Centers the writing column in the space beside the log.
+fn sheet() -> Div {
+    div().flex().justify_center().px_5()
+}
+
+/// A small round button, as in the dock and beside the detail line.
+fn round_button(id: impl Into<ElementId>) -> Button {
+    Button::new(id)
+        .xsmall()
+        .rounded(px(999.0))
+        .h_7()
+        .px_3()
+        .font_weight(FontWeight::MEDIUM)
+}
+
+/// Red is kept for deleting, so a problem shows by its icon and words.
+fn problem_note(message: impl Into<SharedString>) -> Notification {
+    Notification::error(message).icon(IconName::CircleAlert)
+}
+
+/// The line of dots between the log and the editor.
+fn stippled_rule() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |bounds, _, window, cx| {
+            let color = cx.theme().input;
+            let mut y = bounds.top();
+            while y + px(2.0) <= bounds.bottom() {
+                let dot = Bounds::new(point(bounds.left(), y), size(px(2.0), px(2.0)));
+                window.paint_quad(fill(dot, color));
+                y += px(6.0);
+            }
+        },
+    )
+    .flex_none()
+    .w(px(2.0))
+    .my_4()
+}
+
+fn level_of(entry: &Dictation) -> &str {
+    if entry.edited { "Edited" } else { &entry.level }
 }
 
 fn explain(level: &str) -> Option<&'static str> {
@@ -439,28 +588,47 @@ impl Render for Workspace {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(
-                // The tabs sit in the title bar, so the window has one top edge.
-                TitleBar::new()
-                    .bg(cx.theme().background)
-                    .border_color(cx.theme().transparent)
-                    // The bar drags the window, and a press on a tab must not.
+                div()
+                    .relative()
+                    .flex_none()
                     .child(
-                        div().occlude().child(
-                            TabBar::new("pages")
-                                .segmented()
-                                .small()
-                                .selected_index(page as usize)
-                                .child(Tab::new().label("Dictations"))
-                                .child(Tab::new().label("Settings"))
-                                .on_click(cx.listener(|this, ix, _, cx| {
-                                    this.page = if *ix == 0 {
-                                        Page::Dictations
-                                    } else {
-                                        Page::Settings
-                                    };
-                                    cx.notify();
-                                })),
+                        TitleBar::new().h_11().bg(cx.theme().title_bar).child(
+                            h_flex().gap_2p5().child(look::small_logo().size_5()).child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child("OpenFree"),
+                            ),
                         ),
+                    )
+                    // The tabs lie over the middle of the bar, so the window has
+                    // one top edge. The bar drags the window, and a press on a
+                    // tab must not.
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(div().occlude().child(look::page_tabs(
+                                &["Dictations", "Settings"],
+                                page as usize,
+                                {
+                                    let this = cx.weak_entity();
+                                    move |ix, _, cx| {
+                                        _ = this.update(cx, |this, cx| {
+                                            this.page = if ix == 0 {
+                                                Page::Dictations
+                                            } else {
+                                                Page::Settings
+                                            };
+                                            cx.notify();
+                                        });
+                                    }
+                                },
+                                cx,
+                            ))),
                     ),
             )
             .child(div().flex_1().min_h_0().child(match page {
@@ -474,7 +642,7 @@ impl Render for Workspace {
 struct Row {
     id: Uuid,
     text: SharedString,
-    when: SharedString,
+    about: SharedString,
     is_pinned: bool,
 }
 
@@ -490,45 +658,115 @@ impl Row {
         Self {
             id: entry.id,
             text: text.into(),
-            when: when(entry.at).into(),
+            about: format!("{} · {}", time_of(entry.at), level_of(entry)).into(),
             is_pinned: entry.pinned,
         }
     }
 }
 
-fn when(at: Timestamp) -> String {
-    let zone = TimeZone::system();
-    let at = at.to_zoned(zone.clone());
-    let today = Timestamp::now().to_zoned(zone).date();
-    let time = at.strftime("%-I:%M %p");
-    if at.date() == today {
-        format!("Today, {time}")
-    } else if today
-        .yesterday()
-        .is_ok_and(|yesterday| yesterday == at.date())
-    {
-        format!("Yesterday, {time}")
-    } else {
-        format!("{}, {time}", at.strftime("%a, %b %-d"))
+/// The dictations of one day, under its name.
+struct Day {
+    name: SharedString,
+    rows: Vec<Row>,
+}
+
+impl Day {
+    /// Splits the log, which is in order of time, at the change of each day.
+    fn group(entries: &[&Dictation]) -> Vec<Self> {
+        let mut days: Vec<Self> = Vec::new();
+        for entry in entries {
+            let name = day_of(entry.at);
+            if days.last().is_none_or(|day| day.name != name) {
+                days.push(Self {
+                    name: name.into(),
+                    rows: Vec::new(),
+                });
+            }
+            if let Some(day) = days.last_mut() {
+                day.rows.push(Row::new(entry));
+            }
+        }
+        days
     }
+}
+
+fn time_of(at: Timestamp) -> String {
+    at.to_zoned(TimeZone::system())
+        .strftime("%-I:%M %p")
+        .to_string()
+}
+
+fn day_of(at: Timestamp) -> String {
+    let zone = TimeZone::system();
+    let date = at.to_zoned(zone.clone()).date();
+    let today = Timestamp::now().to_zoned(zone).date();
+    if date == today {
+        "Today".into()
+    } else if today.yesterday().is_ok_and(|yesterday| yesterday == date) {
+        "Yesterday".into()
+    } else if date.year() == today.year() {
+        date.strftime("%b %-d").to_string()
+    } else {
+        date.strftime("%b %-d, %Y").to_string()
+    }
+}
+
+fn when(at: Timestamp) -> String {
+    format!("{}, {}", day_of(at), time_of(at))
 }
 
 #[derive(Default)]
 struct Dictations {
-    rows: Vec<Row>,
-    selected: Option<usize>,
+    days: Vec<Day>,
+    selected: Option<IndexPath>,
     is_searching: bool,
+}
+
+impl Dictations {
+    fn row(&self, ix: IndexPath) -> Option<&Row> {
+        self.days.get(ix.section)?.rows.get(ix.row)
+    }
+
+    fn index_of(&self, id: Uuid) -> Option<IndexPath> {
+        self.days.iter().enumerate().find_map(|(section, day)| {
+            let row = day.rows.iter().position(|row| row.id == id)?;
+            Some(IndexPath::new(row).section(section))
+        })
+    }
 }
 
 impl ListDelegate for Dictations {
     type Item = ListItem;
 
-    fn items_count(&self, _: usize, _: &App) -> usize {
-        self.rows.len()
+    fn sections_count(&self, _: &App) -> usize {
+        self.days.len().max(1)
+    }
+
+    fn items_count(&self, section: usize, _: &App) -> usize {
+        self.days.get(section).map_or(0, |day| day.rows.len())
     }
 
     fn item_accessibility_label(&self, ix: IndexPath, _: &App) -> Option<SharedString> {
-        self.rows.get(ix.row).map(|row| row.text.clone())
+        self.row(ix).map(|row| row.text.clone())
+    }
+
+    fn render_section_header(
+        &mut self,
+        section: usize,
+        _: &mut Window,
+        cx: &mut Context<ListState<Self>>,
+    ) -> Option<impl IntoElement> {
+        let day = self.days.get(section)?;
+        Some(
+            div()
+                .px_3()
+                .pt_3()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(cx.theme().muted_foreground)
+                .child(day.name.clone()),
+        )
     }
 
     fn render_item(
@@ -537,23 +775,46 @@ impl ListDelegate for Dictations {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
-        let row = self.rows.get(ix.row)?;
+        let row = self.row(ix)?;
+        let is_selected = self.selected == Some(ix);
+        let theme = cx.theme();
         Some(
             ListItem::new(SharedString::from(row.id.to_string()))
-                .selected(self.selected == Some(ix.row))
+                .selected(is_selected)
+                .rounded(px(12.0))
+                .border_1()
+                .border_color(if is_selected {
+                    theme.list_active_border
+                } else {
+                    theme.transparent
+                })
+                .px_3()
+                .py_2()
                 .child(
                     v_flex()
                         .w_full()
                         .min_w_0()
-                        .py_1()
-                        .gap_0p5()
-                        .child(div().w_full().text_sm().truncate().child(row.text.clone()))
+                        .gap_1()
+                        .text_xs()
+                        .child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .map(|text| {
+                                    if is_selected {
+                                        text.font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.primary)
+                                    } else {
+                                        text.font_weight(FontWeight::MEDIUM)
+                                    }
+                                })
+                                .child(row.text.clone()),
+                        )
                         .child(
                             h_flex()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(row.when.clone())
+                                .justify_between()
+                                .text_color(theme.muted_foreground)
+                                .child(div().min_w_0().truncate().child(row.about.clone()))
                                 .when(row.is_pinned, |line| {
                                     line.child(Icon::new(IconName::StarFill).xsmall())
                                 }),
@@ -568,10 +829,11 @@ impl ListDelegate for Dictations {
         cx: &mut Context<ListState<Self>>,
     ) -> impl IntoElement {
         div()
-            .p_4()
-            .text_sm()
+            .px_3()
+            .py_4()
+            .text_xs()
             .text_color(cx.theme().muted_foreground)
-            .when(self.is_searching, |this| this.child("No matches"))
+            .when(self.is_searching, |this| this.child("No matches found"))
     }
 
     fn set_selected_index(
@@ -580,7 +842,7 @@ impl ListDelegate for Dictations {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) {
-        self.selected = ix.map(|ix| ix.row);
+        self.selected = ix;
         cx.notify();
     }
 }

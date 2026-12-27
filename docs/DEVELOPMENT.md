@@ -33,7 +33,7 @@ The scripts run the real exe on throwaway data. WAV files must be 16 kHz, mono, 
 
 [design/README.md](../design/README.md) lists every element of the interface with pictures, sizes and colors, and has a column for changes.
 
-The icon is drawn in `assets/icon.svg`, and `assets/icon-small.svg` for 16 to 24 pixels. `assets/icon.ico` holds both, from 16 to 256 pixels.
+The icon is drawn in `assets/icon.svg`, and `assets/icon-small.svg` for 16 to 32 pixels. `assets/icon.ico` holds both, from 16 to 256 pixels. The window shows `assets/logo-small.png` (40 pixels, from the small one) and `assets/logo.png` (128 pixels), so export those again after a change. Colors are in `assets/theme.json`.
 
 ## Test hooks
 

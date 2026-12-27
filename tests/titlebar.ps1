@@ -45,7 +45,8 @@ try {
         [T]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [T]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 500
         Check 'a click on a tab opens it' ($null -ne (Find 'Corrections'))
         $a = New-Object T+Rect; [void][T]::GetWindowRect($h, [ref]$a)
-        $x = [int](($a.L + $a.R) / 2); $y = [int]($r.Y + $r.Height / 2)
+        # Between the tabs, which are in the middle, and the window's own buttons.
+        $x = [int]($r.Right + ($a.R - $r.Right) / 3); $y = [int]($r.Y + $r.Height / 2)
         Point-At $x $y; [T]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
         try { foreach ($i in 1..8) { Start-Sleep -Milliseconds 30; [void][T]::SetCursorPos($x + 8 * $i, $y + 4 * $i) } } finally { [T]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
         Start-Sleep -Milliseconds 300; $b = New-Object T+Rect; [void][T]::GetWindowRect($h, [ref]$b)

@@ -8,11 +8,13 @@ mod dictation;
 mod engine;
 mod history;
 mod hotkeys;
+mod look;
 mod overlay;
 mod paste;
 mod session;
 mod settings;
 mod system;
+mod terrain;
 mod text;
 mod tray;
 mod workspace;
@@ -58,6 +60,8 @@ fn main() {
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
             gpui_kit::init(cx);
+            look::install(cx);
+            system::follow_animation_setting(cx);
             session::apply_appearance(config.read().unwrap().appearance, cx);
             tray::install(commands.clone(), requests.clone());
             hotkeys::install(commands, requests, &config.read().unwrap(), cx);
