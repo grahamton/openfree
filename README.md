@@ -86,6 +86,8 @@ Open a dictation and pick a level. The original is always kept, and you can undo
 | Polished | Rewrites for clarity | About 5 seconds |
 | Your own | Follows a prompt you write in Settings, such as `Email: Turn this into a short, friendly email.` | About 5 seconds |
 
+Name your own prompt `Clean:` or `Polished:` to replace that level. If a line cannot be used, Settings says why.
+
 ### Teach it your words
 
 In Settings, under Corrections, put one name on each line. OpenFree fixes its spacing and capitals, so `OpenFree` also repairs "open free". If a name is heard as something else entirely, add that after a colon:

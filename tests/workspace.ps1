@@ -101,6 +101,16 @@ try {
     Check 'the smallest window cuts nothing off' (-not $cut) "$cut"
     Click 'Close'; Start-Sleep -Milliseconds 500; $app.Refresh()
     Check 'closing the window keeps the app running' (-not $app.HasExited)
+
+    # A prompt named Polished replaces that level, and a line that cannot be used says so.
+    $app.Kill(); $app.WaitForExit()
+    $config = Config; $config.prompts = "Raw: mine`nPolished: Translate this into French."; $config | ConvertTo-Json | Set-Content "$data/config.json"
+    Open-App; Click 'Settings'; foreach ($i in 1..6) { [V]::Wheel($h, -360) }; Start-Sleep -Milliseconds 500; Shot 'settings-prompts'
+    Check 'an unused prompt line is explained' ($null -ne (Find '*have its own prompt*'))
+    if ($Models) {
+        Click 'Dictations'; Click 'Polished'; $ok = WaitFor 60000 { (Log)[0].level -eq 'Polished' }
+        Check 'your own Polished prompt is used' ($ok -and (Log)[0].text -match '\b(le|la|les|nous|mercredi)\b') (Log)[0].text
+    }
 } catch { $failed++; "STOPPED  $_"; Shot 'stopped' } finally {
     if ($app -and -not $app.HasExited) { $app.Kill() }
     if (Test-Path "$data/openfree.log") { Get-Content "$data/openfree.log" | ForEach-Object { "  log: $_" } }

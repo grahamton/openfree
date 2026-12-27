@@ -91,7 +91,7 @@ Other states:
 | Layout | Four cards, two by two, at most 780 wide and 16 apart. One column in a narrow window | |
 | Cards | `surface` fill, 1 px outline, 20 inside, headings 14 px semibold | |
 | Shortcuts | Name on the left, keys on the right in monospace. Press the keys to change them: they turn inverted and say "Press new keys, or Esc" | |
-| Corrections, cleanup prompts | Text boxes of 5 lines in monospace, with help below | |
+| Corrections, cleanup prompts | Text boxes of 5 lines in monospace, with help below. A prompt line that is not used gets a warning under the help | |
 | Theme, days kept | Capsules. The chosen one is inverted | |
 | Start with Windows | Switch, white or black when on | |
 | Warnings (keys in use, files missing) | Circle alert and plain text, no red | |

@@ -1,5 +1,6 @@
 //! The Settings page. Every change takes effect and is saved at once.
 
+use crate::cleanup;
 use crate::config::Appearance;
 use crate::engine;
 use crate::hotkeys::{self, Hotkeys, Shortcut};
@@ -168,9 +169,11 @@ impl SettingsView {
                     .child(keycap),
             )
             .when(is_unavailable, |row| {
-                row.child(
-                    warning(cx).child("Another app is using these keys. Choose different ones."),
-                )
+                row.child(warning(
+                    ("keys-in-use", shortcut as usize),
+                    "Another app is using these keys. Choose different ones.",
+                    cx,
+                ))
             })
     }
 
@@ -281,13 +284,19 @@ fn text_card(
         .child(div().text_color(theme.muted_foreground).child(help))
 }
 
-/// Red is kept for deleting, so a warning shows by its icon.
-fn warning(cx: &App) -> Div {
+/// Red is kept for deleting, so a warning shows by its icon. The label is for
+/// screen readers, which skip plain text.
+fn warning(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    let text = text.into();
     h_flex()
+        .id(id)
+        .role(Role::Status)
+        .aria_label(text.clone())
         .items_start()
         .gap_1p5()
         .text_color(cx.theme().foreground)
         .child(Icon::new(IconName::CircleAlert).xsmall().flex_none().mt_1())
+        .child(div().min_w_0().child(text))
 }
 
 impl Render for SettingsView {
@@ -299,6 +308,7 @@ impl Render for SettingsView {
             .filter(|path| !path.is_file())
             .map(|path| path.display().to_string())
             .collect();
+        let skipped = cleanup::skipped_prompts(&config.prompts);
         let shortcuts =
             Shortcut::ALL.map(|shortcut| self.render_shortcut(shortcut, cx).into_any_element());
         let cards = h_flex()
@@ -312,7 +322,12 @@ impl Render for SettingsView {
                     card("Some model files are missing", cx)
                         .w_full()
                         .gap_2()
-                        .children(missing.into_iter().map(|path| warning(cx).child(path))),
+                        .children(
+                            missing
+                                .into_iter()
+                                .enumerate()
+                                .map(|(ix, path)| warning(("missing", ix), path, cx)),
+                        ),
                 )
             })
             .child(card("Shortcuts", cx).gap_3().children(shortcuts))
@@ -324,12 +339,22 @@ impl Render for SettingsView {
                  kubectl: cube cuddle, cube control",
                 cx,
             ))
-            .child(text_card(
-                "Your cleanup prompts",
-                &self.prompts,
-                "One per line, a name and what to do. Each becomes a button beside Polished.",
-                cx,
-            ));
+            .child(
+                text_card(
+                    "Your cleanup prompts",
+                    &self.prompts,
+                    "One per line, a name and what to do. Each becomes a button beside Polished. \
+                 Name one Clean or Polished to replace that level.",
+                    cx,
+                )
+                .children(
+                    skipped
+                        .into_iter()
+                        .take(3)
+                        .enumerate()
+                        .map(|(ix, text)| warning(("skipped", ix), text, cx)),
+                ),
+            );
         div()
             .size_full()
             .overflow_y_scrollbar()

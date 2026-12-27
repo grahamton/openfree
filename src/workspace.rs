@@ -391,9 +391,14 @@ impl Workspace {
             .filter(|entry| !entry.edited)
             .map(|entry| entry.level.clone());
         let has_undo = entry.is_some_and(|entry| entry.before.is_some());
+        let own = cleanup::user_prompts(&config.prompts);
         let levels = [RAW, LIGHT, CLEAN, POLISHED]
             .into_iter()
-            .chain(cleanup::user_prompts(&config.prompts).map(|(name, _)| name))
+            .chain(
+                own.iter()
+                    .map(|(name, _)| *name)
+                    .filter(|name| ![CLEAN, POLISHED].contains(name)),
+            )
             .map(String::from)
             .collect::<Vec<_>>();
         let theme = cx.theme();
@@ -415,6 +420,7 @@ impl Workspace {
                     .gap_1()
                     .children(levels.into_iter().map(|level| {
                         let is_working = cleaning.as_ref() == Some(&(id, level.clone()));
+                        let is_own = own.iter().any(|(name, _)| *name == level);
                         let is_current = current.as_deref() == Some(level.as_str());
                         let is_waiting =
                             !is_working && cleaning.is_some() && cleanup::needs_model(&level);
@@ -436,7 +442,14 @@ impl Workspace {
                             })
                             .disabled(is_waiting)
                             .when(is_waiting, |button| button.opacity(0.4))
-                            .when_some(explain(&level), |button, text| button.tooltip(text))
+                            .when_some(
+                                if is_own {
+                                    Some("Follows your prompt in Settings")
+                                } else {
+                                    explain(&level)
+                                },
+                                |button, text| button.tooltip(text),
+                            )
                             .when(!is_working, |button| {
                                 button.on_click(cx.listener(move |this, _, _, cx| {
                                     this.session.update(cx, |session, cx| {
