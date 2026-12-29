@@ -27,7 +27,7 @@ Your voice never leaves your computer. There is no account, no subscription and 
 
 - **It is quick.** Once the model is loaded, 28 seconds of speech becomes text in about 0.3 seconds on a laptop RTX 5060.
 - **It doesn't lose your words.** Every dictation is kept in a log and copied to the clipboard. If there is nowhere to paste, press `Ctrl+V` when you are ready.
-- **It stays out of the way.** A small pill shows what is happening and never takes your cursor.
+- **It stays out of the way.** A small pill shows what is happening and never takes your cursor. Turn it off, and the tray icon still shows it.
 - **It stays quiet.** Models load when you need them and leave memory afterwards, so they don't keep your fans running.
 - **It learns your names.** List the names and jargon you use, and OpenFree fixes them every time.
 

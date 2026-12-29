@@ -30,7 +30,7 @@ impl Shape {
 }
 
 /// The sides of a grain dot.
-const GRAIN: f32 = 2.0;
+pub const GRAIN: f32 = 2.0;
 /// How far apart the points of a ridge are.
 const STEP: f32 = 3.0;
 
@@ -87,7 +87,7 @@ fn ridge(
             let x = (start + i as f32 * STEP).min(end);
             let along = x / capsule.width;
             let swell = (along * PI).sin().max(0.0).powf(1.8);
-            // The waves are as long as in a pill, however wide the capsule is.
+            // The waves are equally long, however wide the capsule is.
             let across = x / 336.0;
             let rise = match shape {
                 Shape::Voice(loudness) => {
@@ -112,7 +112,7 @@ fn ridge(
 }
 
 /// Whether a dot shows, the same every time for the same numbers.
-fn chance(a: usize, b: usize, c: usize) -> f32 {
+pub fn chance(a: usize, b: usize, c: usize) -> f32 {
     let mixed = (a as u32)
         .wrapping_mul(374_761_393)
         .wrapping_add((b as u32).wrapping_mul(668_265_263))
@@ -193,9 +193,6 @@ fn paint(
                     if chance(i, layer, flicker) < 0.55 {
                         dot(2.0);
                     }
-                    if height > 40.0 && chance(i + 3, layer + 7, flicker) < 0.28 {
-                        dot(5.0);
-                    }
                 }
                 let weight = if layer == layers - 1 { 1.5 } else { 1.0 };
                 stroke(window, &points, weight, line.opacity(0.42 + 0.58 * depth));
@@ -203,7 +200,7 @@ fn paint(
         }
         Shape::Horizon => bar(window, 1.0, height / 2.0 - 0.75, width - 2.0, 1.5, line),
         Shape::Rails => {
-            for (y, ticks) in [(9.0, 12.0), (height - 10.0, height - 14.0)] {
+            for (y, ticks) in [(4.0, 7.0), (height - 5.0, height - 9.0)] {
                 let start = capsule.inset(y).max(capsule.inset(y + 1.0)) + 4.0;
                 bar(window, start, y, width - 2.0 * start, 1.0, line);
                 let count = ((width - 2.0 * height / 2.0) / 4.0) as usize;
@@ -214,7 +211,7 @@ fn paint(
             }
         }
         Shape::Quiet => {
-            let y = height - 9.0;
+            let y = height - 5.0;
             let tremor = if time > 0.0 { 0.6 } else { 0.0 };
             let start = capsule.inset(y + 1.0) + 6.0;
             let count = ((width - 2.0 * start) / 6.0) as usize;
@@ -227,7 +224,7 @@ fn paint(
             stroke(window, &points, 1.0, faint);
         }
         Shape::Fault => {
-            let (high, low, run) = (4.0, 9.0, 10.0);
+            let (high, low, run) = (2.0, 6.0, 8.0);
             let start = capsule.inset(high) + 2.0;
             // An odd number of steps, so both ends are up.
             let count = (((width - 2.0 * start) / run) as usize - 1) | 1;
@@ -298,17 +295,17 @@ mod tests {
     use super::{Capsule, GRAIN, Shape, ridge};
 
     const PILL: Capsule = Capsule {
-        width: 334.0,
-        height: 42.0,
+        width: 218.0,
+        height: 30.0,
     };
 
     #[test]
     fn a_level_line_starts_where_the_capsule_does() {
-        for y in [4.0, 9.0, 21.0, 33.0, 38.0] {
+        for y in [2.0, 4.0, 15.0, 25.0, 26.0] {
             let (top, bottom) = PILL.edges(PILL.inset(y) + 0.01);
             assert!(top <= y && y <= bottom, "{y} is outside {top}..{bottom}");
         }
-        assert_eq!(PILL.edges(100.0), (0.0, 42.0));
+        assert_eq!(PILL.edges(100.0), (0.0, 30.0));
         assert!(!PILL.holds(0.0, 1.0, GRAIN, GRAIN));
         assert!(PILL.holds(100.0, 1.0, GRAIN, GRAIN));
     }
@@ -316,7 +313,7 @@ mod tests {
     #[test]
     fn ridges_stay_inside_even_when_shouting() {
         for (capsule, layers) in [
-            (PILL, 7),
+            (PILL, 5),
             (
                 Capsule {
                     width: 178.0,

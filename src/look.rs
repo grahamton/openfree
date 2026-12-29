@@ -6,6 +6,7 @@
 //! is `popover`, strong foreground is `primary`, strong border is `input`, and
 //! the fill under the pointer is `list_hover`.
 
+use crate::motion;
 use gpui_kit::base::{Radio, RadioGroup, Switch, Tab, Tabs};
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeSet};
 use gpui_kit::{prelude::FluentBuilder, *};
@@ -104,7 +105,11 @@ fn choice<E: Styled + StatefulInteractiveElement + ParentElement + FluentBuilder
         .child(label)
 }
 
-/// Switches between the pages of the window.
+/// Every tab is this wide, so the highlight knows where to slide.
+const TAB_WIDTH: Rems = rems(5.75);
+
+/// Switches between the pages of the window. The highlight slides to the
+/// chosen one.
 pub fn page_tabs(
     labels: &[&'static str],
     chosen: usize,
@@ -114,6 +119,21 @@ pub fn page_tabs(
     let on_choose: Rc<OnChoose> = Rc::new(on_choose);
     capsule(Tabs::new("pages"), cx)
         .bg(cx.theme().tab_bar)
+        .relative()
+        .child(
+            div()
+                .absolute()
+                .top_0p5()
+                .w(TAB_WIDTH)
+                .h_6()
+                .rounded_full()
+                .bg(cx.theme().primary)
+                .with_spring(
+                    "highlight",
+                    SpringAnimation::new(motion::SLIDE).to(chosen as f32),
+                    |highlight, at| highlight.left(rems(0.125) + TAB_WIDTH * at),
+                ),
+        )
         .children(labels.iter().enumerate().map(|(ix, label)| {
             let on_choose = on_choose.clone();
             let tab = Tab::new(*label)
@@ -121,7 +141,10 @@ pub fn page_tabs(
                 .accessibility_label(*label)
                 .set_position(ix + 1, labels.len())
                 .on_click(move |_, window, cx| on_choose(ix, window, cx));
-            choice(tab, label, ix == chosen, cx).px_4()
+            choice(tab, label, ix == chosen, cx)
+                .w(TAB_WIDTH)
+                .justify_center()
+                .bg(cx.theme().transparent)
         }))
 }
 

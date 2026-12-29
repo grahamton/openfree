@@ -3,6 +3,7 @@
 use crate::cleanup::{self, CLEAN, LIGHT, POLISHED};
 use crate::history::{Dictation, RAW};
 use crate::look;
+use crate::motion::{self, Moment};
 use crate::session::{Session, SessionEvent};
 use crate::settings::SettingsView;
 use crate::system;
@@ -19,6 +20,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use jiff::{Timestamp, tz::TimeZone};
+use std::time::Duration;
 use uuid::Uuid;
 
 struct OpenWorkspace(Option<AnyWindowHandle>);
@@ -73,6 +75,9 @@ struct Workspace {
     list: Entity<ListState<Dictations>>,
     editor: Entity<TextareaState>,
     selected: Option<Uuid>,
+    /// When a cleanup or an undo last changed the text.
+    replaced: Option<Moment>,
+    copied: Option<(Uuid, Moment)>,
     settings: Entity<SettingsView>,
     welcome_strip: Entity<Strip>,
     cleaning_strip: Entity<Strip>,
@@ -110,12 +115,16 @@ impl Workspace {
             cx.subscribe_in(&session, window, |this, _, event, window, cx| match event {
                 // Show the new one, unless the user is in the middle of typing.
                 SessionEvent::Added(id) => {
+                    let arrived = Some((*id, Moment::now()));
+                    this.list
+                        .update(cx, |list, _| list.delegate_mut().arrived = arrived);
                     if !this.editor.focus_handle(cx).is_focused(window) {
                         this.select(Some(*id), window, cx);
                     }
                 }
                 SessionEvent::TextReplaced(id) => {
                     if this.selected == Some(*id) {
+                        this.replaced = Some(Moment::now());
                         this.show_text(window, cx);
                     }
                 }
@@ -134,6 +143,8 @@ impl Workspace {
             list,
             editor,
             selected: None,
+            replaced: None,
+            copied: None,
             settings,
             welcome_strip: cx.new(|_| Strip::new(Shape::Voice(0.35), px(180.0))),
             cleaning_strip: cx.new(|_| Strip::new(Shape::Laminar, px(190.0))),
@@ -178,6 +189,7 @@ impl Workspace {
     fn select(&mut self, id: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         if id != self.selected {
             self.selected = id;
+            self.replaced = None;
             self.show_text(window, cx);
         }
         self.mark_selected(window, cx);
@@ -209,23 +221,27 @@ impl Workspace {
 
     fn render_dictations(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.session.read(cx).entries().is_empty() {
-            return self.render_welcome(cx).into_any_element();
+            return panel(cx)
+                .size_full()
+                .child(self.render_welcome(cx))
+                .into_any_element();
         }
         let theme = cx.theme();
         h_flex()
             .items_stretch()
             .size_full()
+            .gap_1p5()
             .child(
-                v_flex()
+                panel(cx)
                     .w(rems(16.75))
                     .flex_none()
                     .child(
-                        div().px_3().pt_3().child(
+                        div().px_2().pt_2().child(
                             Input::new(&self.search)
                                 .min_h_9()
                                 .px_3()
                                 .rounded_full()
-                                .bg(theme.popover)
+                                .bg(theme.background)
                                 .border_color(theme.border)
                                 .text_xs()
                                 .cleanable(true)
@@ -237,9 +253,14 @@ impl Workspace {
                                 ),
                         ),
                     )
-                    .child(div().flex_1().min_h_0().px_2().child(List::new(&self.list))),
+                    .child(
+                        // Padding inside the list, so its scrollbar runs along the border.
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .child(List::new(&self.list).px_2().pb_2()),
+                    ),
             )
-            .child(stippled_rule())
             .child(self.render_detail(cx))
             .into_any_element()
     }
@@ -288,7 +309,7 @@ impl Workspace {
 
     fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(entry) = self.entry(cx) else {
-            return div().flex_1().into_any_element();
+            return panel(cx).flex_1().into_any_element();
         };
         let id = entry.id;
         let is_pinned = entry.pinned;
@@ -302,11 +323,11 @@ impl Workspace {
         let theme = cx.theme();
         let (border, strong) = (theme.border, theme.primary);
         let (muted, held, held_border) = (theme.muted_foreground, theme.list_hover, theme.input);
-        v_flex()
+        panel(cx)
             .flex_1()
             .min_w_0()
             .child(
-                sheet().pt_5().child(
+                sheet().pt_4().child(
                     h_flex()
                         .w_full()
                         .max_w(SHEET_WIDTH)
@@ -367,14 +388,19 @@ impl Workspace {
             )
             .child(
                 sheet().flex_1().min_h_0().pt_3().child(
-                    div().w_full().max_w(SHEET_WIDTH).child(
-                        Textarea::new(&self.editor)
-                            .appearance(false)
-                            .h(relative(1.0))
-                            .text_size(rems(1.0625))
-                            .line_height(relative(1.68))
-                            .aria_label("Dictation text"),
-                    ),
+                    div()
+                        .relative()
+                        .w_full()
+                        .max_w(SHEET_WIDTH)
+                        .child(
+                            Textarea::new(&self.editor)
+                                .appearance(false)
+                                .h(relative(1.0))
+                                .text_size(rems(1.0625))
+                                .line_height(relative(1.68))
+                                .aria_label("Dictation text"),
+                        )
+                        .children(self.replaced.and_then(|since| motion::sweep(since, cx))),
                 ),
             )
             .child(self.render_dock(id, cx))
@@ -403,6 +429,10 @@ impl Workspace {
             .collect::<Vec<_>>();
         let theme = cx.theme();
         let muted = theme.muted_foreground;
+        let copied = self
+            .copied
+            .filter(|(copied, since)| *copied == id && since.is_within(COPIED))
+            .map(|(_, since)| since);
         let dock = h_flex()
             .items_end()
             .min_w_0()
@@ -479,20 +509,25 @@ impl Workspace {
                             })),
                     )
                     .child(
-                        round_button("copy")
-                            .primary()
-                            .icon(IconName::Copy)
-                            .label("Copy")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let note = if this.session.read(cx).copy(id) {
-                                    Notification::success("Copied")
-                                } else {
-                                    problem_note(
-                                        "Couldn’t copy. Another app is using the clipboard.",
-                                    )
-                                };
-                                window.push_notification(note, cx);
-                            })),
+                        div()
+                            .relative()
+                            .child(
+                                round_button("copy")
+                                    .primary()
+                                    // As wide as "Copied", so the dock holds still.
+                                    .w(rems(5.5))
+                                    .map(|button| {
+                                        if copied.is_some() {
+                                            button.icon(IconName::Check).label("Copied")
+                                        } else {
+                                            button.icon(IconName::Copy).label("Copy")
+                                        }
+                                    })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.copy(id, window, cx);
+                                    })),
+                            )
+                            .children(copied.and_then(|since| motion::burst(since, cx))),
                     ),
             );
         div()
@@ -518,6 +553,22 @@ impl Workspace {
             .child(dock)
     }
 
+    /// The button itself says that it worked.
+    fn copy(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.session.read(cx).copy(id) {
+            let note = problem_note("Couldn’t copy. Another app is using the clipboard.");
+            window.push_notification(note, cx);
+            return;
+        }
+        self.copied = Some((id, Moment::now()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED).await;
+            _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
     fn confirm_delete(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.downgrade();
         window.open_alert_dialog(cx, move |alert, _, cx| {
@@ -536,6 +587,9 @@ impl Workspace {
         });
     }
 }
+
+/// How long the Copy button says "Copied".
+const COPIED: Duration = Duration::from_millis(1400);
 
 /// The writing column: 580 wide, and the 10 the editor keeps clear on each side.
 const SHEET_WIDTH: Rems = rems(37.5);
@@ -560,23 +614,14 @@ fn problem_note(message: impl Into<SharedString>) -> Notification {
     Notification::error(message).icon(IconName::CircleAlert)
 }
 
-/// The line of dots between the log and the editor.
-fn stippled_rule() -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        |bounds, _, window, cx| {
-            let color = cx.theme().input;
-            let mut y = bounds.top();
-            while y + px(2.0) <= bounds.bottom() {
-                let dot = Bounds::new(point(bounds.left(), y), size(px(2.0), px(2.0)));
-                window.paint_quad(fill(dot, color));
-                y += px(6.0);
-            }
-        },
-    )
-    .flex_none()
-    .w(px(2.0))
-    .my_4()
+/// One bordered area of the window. The gaps between panels set them apart.
+fn panel(cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
 }
 
 fn level_of(entry: &Dictation) -> &str {
@@ -605,14 +650,18 @@ impl Render for Workspace {
                     .relative()
                     .flex_none()
                     .child(
-                        TitleBar::new().h_11().bg(cx.theme().title_bar).child(
-                            h_flex().gap_2p5().child(look::small_logo().size_5()).child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child("OpenFree"),
+                        TitleBar::new()
+                            .h_11()
+                            .border_b_0()
+                            .bg(cx.theme().title_bar)
+                            .child(
+                                h_flex().gap_2p5().child(look::small_logo().size_5()).child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child("OpenFree"),
+                                ),
                             ),
-                        ),
                     )
                     // The tabs lie over the middle of the bar, so the window has
                     // one top edge. The bar drags the window, and a press on a
@@ -644,10 +693,21 @@ impl Render for Workspace {
                             ))),
                     ),
             )
-            .child(div().flex_1().min_h_0().child(match page {
-                Page::Dictations => self.render_dictations(cx),
-                Page::Settings => self.settings.clone().into_any_element(),
-            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .px_1p5()
+                    .pb_1p5()
+                    .child(match page {
+                        Page::Dictations => self.render_dictations(cx),
+                        Page::Settings => panel(cx)
+                            .size_full()
+                            .bg(cx.theme().background)
+                            .child(self.settings.clone())
+                            .into_any_element(),
+                    }),
+            )
     }
 }
 
@@ -732,6 +792,8 @@ fn when(at: Timestamp) -> String {
 struct Dictations {
     days: Vec<Day>,
     selected: Option<IndexPath>,
+    /// The newest dictation, and when it came in.
+    arrived: Option<(Uuid, Moment)>,
     is_searching: bool,
 }
 
@@ -790,11 +852,40 @@ impl ListDelegate for Dictations {
     ) -> Option<ListItem> {
         let row = self.row(ix)?;
         let is_selected = self.selected == Some(ix);
+        let arrived = self.arrived.filter(|(id, _)| *id == row.id);
         let theme = cx.theme();
+        let line = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap_1()
+            .text_xs()
+            .child(
+                div()
+                    .w_full()
+                    .truncate()
+                    .map(|text| {
+                        if is_selected {
+                            text.font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.primary)
+                        } else {
+                            text.font_weight(FontWeight::MEDIUM)
+                        }
+                    })
+                    .child(row.text.clone()),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .text_color(theme.muted_foreground)
+                    .child(div().min_w_0().truncate().child(row.about.clone()))
+                    .when(row.is_pinned, |line| {
+                        line.child(Icon::new(IconName::StarFill).xsmall())
+                    }),
+            );
         Some(
             ListItem::new(SharedString::from(row.id.to_string()))
                 .selected(is_selected)
-                .rounded(px(12.0))
+                .rounded(theme.radius)
                 .border_1()
                 .border_color(if is_selected {
                     theme.list_active_border
@@ -803,36 +894,10 @@ impl ListDelegate for Dictations {
                 })
                 .px_3()
                 .py_2()
-                .child(
-                    v_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap_1()
-                        .text_xs()
-                        .child(
-                            div()
-                                .w_full()
-                                .truncate()
-                                .map(|text| {
-                                    if is_selected {
-                                        text.font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.primary)
-                                    } else {
-                                        text.font_weight(FontWeight::MEDIUM)
-                                    }
-                                })
-                                .child(row.text.clone()),
-                        )
-                        .child(
-                            h_flex()
-                                .justify_between()
-                                .text_color(theme.muted_foreground)
-                                .child(div().min_w_0().truncate().child(row.about.clone()))
-                                .when(row.is_pinned, |line| {
-                                    line.child(Icon::new(IconName::StarFill).xsmall())
-                                }),
-                        ),
-                ),
+                .child(match arrived {
+                    Some((_, since)) => motion::arrive(line, since, cx),
+                    None => line.into_any_element(),
+                }),
         )
     }
 

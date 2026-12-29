@@ -15,6 +15,7 @@ Windows dictation app: hotkey, record, transcribe locally, paste at the cursor. 
 | `src/history.rs`, `src/config.rs` | `log.json` and `config.json` in `%APPDATA%\OpenFree` |
 | `src/session.rs` | State the interface shows and changes |
 | `src/look.rs`, `src/terrain.rs` | Theme (`assets/theme.json`), logo, capsule controls; the drawn ridges |
+| `src/motion.rs` | The short animations in the main window |
 | `src/hotkeys.rs`, `src/tray.rs`, `src/overlay.rs`, `src/workspace.rs`, `src/settings.rs` | Interface |
 
 ## Rules

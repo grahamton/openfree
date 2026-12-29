@@ -26,6 +26,8 @@ pub struct Config {
     pub prompts: String,
     pub appearance: Appearance,
     pub keep_days: u32,
+    /// The tray icon shows the same stages, so the pill can be turned off.
+    pub show_pill: bool,
     pub start_on_login: bool,
     pub models_dir: PathBuf,
     /// Relative to `models_dir`.
@@ -49,6 +51,7 @@ impl Default for Config {
                     .into(),
             appearance: Appearance::System,
             keep_days: 7,
+            show_pill: true,
             start_on_login: true,
             models_dir: r"C:\ai\models".into(),
             cleanup_model: r"lmstudio-community\gemma-4-E4B-it-GGUF\gemma-4-E4B-it-Q4_K_M.gguf"

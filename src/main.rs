@@ -9,6 +9,7 @@ mod engine;
 mod history;
 mod hotkeys;
 mod look;
+mod motion;
 mod numbers;
 mod overlay;
 mod paste;
@@ -64,7 +65,7 @@ fn main() {
             look::install(cx);
             system::follow_animation_setting(cx);
             session::apply_appearance(config.read().unwrap().appearance, cx);
-            tray::install(commands.clone(), requests.clone());
+            tray::install(commands.clone(), requests.clone(), level.clone(), cx);
             hotkeys::install(commands, requests, &config.read().unwrap(), cx);
             overlay::install(level, cx);
             let session = cx.new(|_| Session::new(config, history, last));
@@ -87,7 +88,10 @@ fn main() {
             cx.spawn(async move |cx| {
                 while let Ok(request) = received_requests.recv().await {
                     cx.update(|cx| match request {
-                        Request::OpenWorkspace => workspace::open(&session, cx),
+                        Request::OpenWorkspace => {
+                            tray::problem_seen(cx);
+                            workspace::open(&session, cx);
+                        }
                         Request::Quit => cx.quit(),
                     });
                 }

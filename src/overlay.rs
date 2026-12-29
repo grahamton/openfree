@@ -26,8 +26,8 @@ pub enum Notice {
 }
 
 impl Notice {
-    /// How long the pill stays once there is nothing left to wait for.
-    fn dwell(&self) -> Option<Duration> {
+    /// How long the notice stays once there is nothing left to wait for.
+    pub fn dwell(&self) -> Option<Duration> {
         Some(Duration::from_millis(match self {
             Self::Listening | Self::Working => return None,
             Self::Pasted => 900,
@@ -132,9 +132,18 @@ pub fn show(notice: Notice, appearance: Appearance, cx: &mut App) {
     }
 }
 
+/// Takes the pill away, for when it is turned off while it shows.
+pub fn hide(cx: &mut App) {
+    let overlay = cx.global_mut::<Overlay>();
+    overlay.count += 1;
+    if let Some(window) = overlay.window.take() {
+        _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
 fn open(pill: Entity<Pill>, cx: &mut App) {
     // The pill's window is fixed: these are screen positions, not layout.
-    let size = size(px(380.0), px(56.0));
+    let size = size(px(360.0), px(40.0));
     let screen = cx
         .primary_display()
         .map_or(Bounds::default(), |display| display.bounds());
@@ -204,8 +213,7 @@ impl Pill {
     /// Moves the drawn loudness toward the measured one, at the same speed
     /// whatever the frame rate.
     fn follow_voice(&mut self, is_still: bool) -> f32 {
-        // Speech covers a wide range, so the ridges follow its square root.
-        let heard = (self.level.get().sqrt() * 3.0).clamp(0.0, 1.0);
+        let heard = self.level.shown();
         let elapsed = self.last_frame.elapsed().as_secs_f32();
         self.last_frame = Instant::now();
         let share = if is_still {
@@ -249,20 +257,20 @@ impl Render for Pill {
         let is_quiet = self.notice == Notice::NothingHeard;
         // The text makes room for the line above or below it.
         let shift = match shape {
-            Shape::Quiet => px(-5.0),
-            Shape::Fault => px(5.0),
+            Shape::Quiet => px(-2.0),
+            Shape::Fault => px(6.0),
             _ => px(0.0),
         };
         let width = if shape == Shape::Fault {
-            px(372.0)
+            px(352.0)
         } else {
-            px(336.0)
+            px(220.0)
         };
         let label = div()
             .flex()
             .items_center()
             .gap_1p5()
-            .max_w(width - px(44.0))
+            .max_w(width - px(24.0))
             .px_2()
             .mt(shift)
             .bg(theme.background)
@@ -284,12 +292,12 @@ impl Render for Pill {
                 div()
                     .relative()
                     .w(width)
-                    .h(px(44.0))
+                    .h(px(32.0))
                     .rounded_full()
                     .bg(theme.background)
                     .border_1()
                     .border_color(theme.input)
-                    .child(terrain(shape, 7, time))
+                    .child(terrain(shape, 5, time))
                     .children((!text.is_empty()).then(|| {
                         div()
                             .absolute()

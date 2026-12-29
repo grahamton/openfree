@@ -209,6 +209,20 @@ impl SettingsView {
             },
             cx,
         );
+        let pill = look::switch_row(
+            "show-pill",
+            "Show the pill while dictating",
+            config.show_pill,
+            {
+                let this = this.clone();
+                move |on, _, cx| {
+                    _ = this.update(cx, |this, cx| {
+                        this.change(|config| config.show_pill = on, cx);
+                    });
+                }
+            },
+            cx,
+        );
         let start = look::switch_row(
             "start-on-login",
             "Start when you sign in to Windows",
@@ -235,6 +249,13 @@ impl SettingsView {
                         .child("Pinned dictations stay. Sound is never saved."),
                 ),
             )
+            .child(
+                v_flex().gap_1().child(pill).child(
+                    div()
+                        .text_color(muted)
+                        .child("The icon by the clock shows the same stages."),
+                ),
+            )
             .child(start)
     }
 }
@@ -248,7 +269,7 @@ fn card(title: &'static str, cx: &App) -> Div {
         .min_w(rems(21.5))
         .p_5()
         .gap_4()
-        .rounded(theme.radius_lg)
+        .rounded(theme.radius)
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
@@ -273,7 +294,7 @@ fn text_card(
         .gap_2p5()
         .child(
             Textarea::new(text)
-                .rounded(px(12.0))
+                .rounded(theme.radius)
                 .bg(theme.background)
                 .border_color(theme.border)
                 .font_family(theme.mono_font_family.clone())

@@ -7,7 +7,7 @@ use crate::dictation::{Event, LastText, SharedConfig};
 use crate::history::{Dictation, History};
 use crate::overlay::{self, Notice};
 use crate::paste::{self, Outcome};
-use crate::{hotkeys, system};
+use crate::{hotkeys, system, tray};
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, AppContext as _, Context, EventEmitter};
 use jiff::Timestamp;
@@ -74,6 +74,9 @@ impl Session {
         if config.start_on_login != before.start_on_login {
             system::sync_start_on_login(config.start_on_login);
         }
+        if !config.show_pill {
+            overlay::hide(cx);
+        }
         if config.keep_days != before.keep_days {
             self.forget_old();
         }
@@ -123,7 +126,11 @@ impl Session {
         if self.is_listening && notice != Notice::Listening {
             return;
         }
-        overlay::show(notice, self.config().appearance, cx);
+        tray::show(&notice, cx);
+        let config = self.config();
+        if config.show_pill {
+            overlay::show(notice, config.appearance, cx);
+        }
     }
 
     /// Records what the user typed.

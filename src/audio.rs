@@ -9,13 +9,19 @@ use std::sync::{Arc, Mutex};
 pub const RATE: usize = 16_000;
 const FRAME: usize = RATE * 30 / 1000;
 
-/// The loudness of the latest sound, for the overlay's meter.
+/// The loudness of the latest sound, for the pill and the tray icon.
 #[derive(Clone, Default)]
 pub struct Level(Arc<AtomicU32>);
 
 impl Level {
     pub fn get(&self) -> f32 {
         f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+
+    /// The loudness to draw, from 0 to 1. Speech covers a wide range, so it
+    /// follows the square root.
+    pub fn shown(&self) -> f32 {
+        (self.get().sqrt() * 3.0).clamp(0.0, 1.0)
     }
 
     fn set(&self, value: f32) {
