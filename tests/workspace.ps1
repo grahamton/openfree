@@ -4,7 +4,7 @@
 #   pwsh tests/workspace.ps1 [-Shots dir] [-Models]     -Models also runs a real cleanup
 param([string]$Exe = "$PSScriptRoot/../target/release/openfree.exe", [string]$Shots = '', [switch]$Models)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Threading;
 public static class V {
@@ -46,6 +46,7 @@ function Open-App { $script:app = Start-Process $Exe -PassThru; if (-not (WaitFo
 function Entry($text, $ago, $pinned = $false) { @{ id = [guid]::NewGuid().ToString(); at = [DateTime]::UtcNow.AddDays(-$ago).ToString('o'); heard = $text; text = $text; level = 'Raw'; edited = $false; pinned = $pinned; before = $null } }
 
 $env:OPENFREE_DATA_DIR = $data; $app = $null
+$savedText = [Windows.Forms.Clipboard]::GetText(); $savedImage = [Windows.Forms.Clipboard]::GetImage()
 try {
     Open-App; Shot 'empty'
     $app.Kill(); $app.WaitForExit()
@@ -57,6 +58,7 @@ try {
     Click 'Light'; $light = (Log)[0].text
     Check 'Light cleanup works without a model' ($light -ne $long -and $light -notmatch '\bum\b') $light
     Check 'the original is kept' ((Log)[0].heard -eq $long)
+    Click 'Copy'; Check 'Copy says that it worked' ($null -ne (Find 'Copied')); Check 'then offers to copy again' (WaitFor 3000 { Find 'Copy' })
     Click 'Undo cleanup'; Check 'undo brings the text back' ((Log)[0].text -eq $long)
     Click 'Dictation text'; [V]::Text($h, 'ZZ'); Start-Sleep -Milliseconds 400
     Check 'typing edits the log' ((Log)[0].text -match 'ZZ' -and (Log)[0].edited)
@@ -88,6 +90,7 @@ try {
     Click 'Light'; Check 'light theme' ((Config).appearance -eq 'light'); Shot 'settings-light'; Click 'Dictations'; Shot 'dictations-light'; Click 'Settings'; foreach ($i in 1..6) { [V]::Wheel($h, -360) }; Start-Sleep -Milliseconds 400
     Click 'Dark'; Check 'dark theme' ((Config).appearance -eq 'dark')
     Click '14 days'; Check 'days kept' ((Config).keep_days -eq 14)
+    Click 'Show the pill while dictating'; Check 'the pill can be turned off' ((Config).show_pill -eq $false)
     $was = (Config).start_on_login; Click 'Start when you sign in to Windows'; Check 'start on login switch' ((Config).start_on_login -ne $was)
     foreach ($i in 1..6) { [V]::Wheel($h, 360) }; Start-Sleep -Milliseconds 400
     Click 'Paste last dictation*'; [V]::Key($h, 0x78); Start-Sleep -Milliseconds 300; Check 'change a hotkey' ((Config).paste_last_hotkey -eq 'F9') (Config).paste_last_hotkey
@@ -101,8 +104,19 @@ try {
     Check 'the smallest window cuts nothing off' (-not $cut) "$cut"
     Click 'Close'; Start-Sleep -Milliseconds 500; $app.Refresh()
     Check 'closing the window keeps the app running' (-not $app.HasExited)
+
+    # A prompt named Polished replaces that level, and a line that cannot be used says so.
+    $app.Kill(); $app.WaitForExit()
+    $config = Config; $config.prompts = "Raw: mine`nPolished: Translate this into French."; $config | ConvertTo-Json | Set-Content "$data/config.json"
+    Open-App; Click 'Settings'; foreach ($i in 1..6) { [V]::Wheel($h, -360) }; Start-Sleep -Milliseconds 500; Shot 'settings-prompts'
+    Check 'an unused prompt line is explained' ($null -ne (Find '*have its own prompt*'))
+    if ($Models) {
+        Click 'Dictations'; Click 'Polished'; $ok = WaitFor 60000 { (Log)[0].level -eq 'Polished' }
+        Check 'your own Polished prompt is used' ($ok -and (Log)[0].text -match '\b(le|la|les|nous|mercredi)\b') (Log)[0].text
+    }
 } catch { $failed++; "STOPPED  $_"; Shot 'stopped' } finally {
     if ($app -and -not $app.HasExited) { $app.Kill() }
+    if ($savedText) { [Windows.Forms.Clipboard]::SetText($savedText) } elseif ($savedImage) { [Windows.Forms.Clipboard]::SetImage($savedImage) }
     if (Test-Path "$data/openfree.log") { Get-Content "$data/openfree.log" | ForEach-Object { "  log: $_" } }
     Remove-Item $data -Recurse -Force -ErrorAction Ignore
 }
